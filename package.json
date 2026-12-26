@@ -6,7 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/unit.js && node test/app.js"
+    "test": "node --test test/unit.js test/skills.js && node test/app.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

@@ -46,8 +46,9 @@ async function addWorkspace() {
 
 function showWorkspace(ws) {
   active = ws;
-  for (const pane of ws ? Lib.leaves(ws.tree) : []) if (!views.has(pane.id)) createView(ws, pane);
+  const fresh = (ws ? Lib.leaves(ws.tree) : []).filter((pane) => !views.has(pane.id)).map((pane) => createView(ws, pane));
   layout();
+  fresh.forEach(fill); // After layout, so a terminal starts at its real size and is not resized mid-output.
   if (ws) focusPane(ws.focus);
   refreshBranches();
 }
@@ -248,10 +249,13 @@ function createView(ws, pane) {
     else markRead(v);
   });
   stage.append(root);
-  if (pane.kind === 'choose') chooser(v);
-  else if (pane.kind === 'browser') browser(v);
-  else terminal(v);
   return v;
+}
+
+function fill(v) {
+  if (v.pane.kind === 'choose') chooser(v);
+  else if (v.pane.kind === 'browser') browser(v);
+  else terminal(v);
 }
 
 function destroyView(v) {
@@ -272,8 +276,9 @@ function chooser(v) {
   const start = (kind) => {
     v.pane.kind = kind;
     destroyView(v);
-    createView(v.ws, v.pane);
+    const next = createView(v.ws, v.pane);
     layout();
+    fill(next);
     focusPane(v.pane.id);
   };
   const box = el('div', { className: 'chooser' },

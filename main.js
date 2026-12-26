@@ -6,6 +6,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
+const { shareSkills } = require('./skills');
 
 const AGENTS = {
   claude: {
@@ -108,6 +109,14 @@ function spawnPane({ id, agent, sessionId, fullAccess, cwd, cols, rows }) {
   if (ptys.has(id)) return;
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
+  if (agent && agent !== 'claude') {
+    try {
+      shareSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA });
+    } catch (err) {
+      // The agent still works without the shared skills, so say it in the pane and go on.
+      send('pty:data', id, `Claude skills were not shared: ${err.message}\r\n`);
+    }
+  }
   const args = ['-NoLogo', '-NoExit'];
   if (agent) args.push('-Command', agentScript(agent, sessionId, fullAccess === true));
   const p = pty.spawn('powershell.exe', args, {

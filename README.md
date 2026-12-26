@@ -59,6 +59,16 @@ The app's keys do not work while a web page has the focus. Click a pane or the s
 An agent can then change or delete any file your Windows account can reach. Keep work in Git and backups elsewhere.
 Agents that are already running keep the access they started with.
 
+## Skills
+
+Codex and Antigravity can use the skills saved in Claude. Each time one of them starts, the app links every Claude skill into `~/.agents/skills`, a folder both tools read.
+
+- Included: skills in `~/.claude/skills`, skills and plugins synced from the claude.ai account, and skills from plugins that are turned on in Claude Code.
+- Links show later edits at once. New skills appear the next time Codex or Antigravity starts in the app.
+- Folders you put in `~/.agents/skills` yourself are never changed. To undo the sharing, delete the links there. That leaves Claude's skills alone.
+- Left out: Anthropic's skills that only drive Claude's own apps and connectors, listed in `skills.js`.
+- A skill that depends on a Claude plugin's hooks or tools may only partly work in another agent.
+
 ## Not included
 
 cmux's command line and socket API, SSH workspaces, browser automation, pull request and port display, and themes.
