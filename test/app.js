@@ -16,7 +16,13 @@ const { start, until, sleep } = require('./driver');
     { name: 'two', cwd: data, tree: { id: 'p9', kind: 'choose' }, focus: 'p9' },
   ] };
   fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify(seed));
-  let app = await start(data);
+  // Stand-ins that print their arguments, so the test never starts a real agent.
+  const fakes = path.join(data, 'fakes');
+  fs.mkdirSync(fakes);
+  for (const name of ['claude', 'codex', 'agy']) fs.writeFileSync(path.join(fakes, `${name}.cmd`), '@echo ARGS %* END\r\n');
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path');
+  const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}` };
+  let app = await start(data, env);
   const has = (text) => until(async () => (await app.screen()).includes(text), text);
   const line = async (text) => { await app.type(text); await app.run('cmux.write(active.focus, "\\r")'); };
   try {
@@ -72,11 +78,30 @@ const { start, until, sleep } = require('./driver');
 
     assert.deepEqual(app.errors, []);
     await app.close();
-    app = await start(data);
+    app = await start(data, env);
     assert.equal(await app.run('Lib.leaves(workspaces[0].tree).map((p) => p.kind).join()'), 'shell,shell,browser');
     assert.equal(await app.run('Lib.leaves(workspaces[0].tree)[0].sessionId'), id);
     await has('my project>');
     console.log('ok layout and session survive a restart');
+
+    const launch = async (digit) => {
+      await app.key('D', 10, 68);
+      await app.key(String(digit), 0, 48 + digit);
+      const [, args] = await until(async () => (await app.screen()).replace(/\n/g, '').match(/ARGS (.*) END/), `agent ${digit}`);
+      const title = await app.run('focusedView().el.querySelector(".title").textContent');
+      await app.key('W', 10, 87);
+      return `${title}: ${args}`;
+    };
+    for (const digit of [1, 2, 3]) assert.doesNotMatch(await launch(digit), /danger|full access/);
+    await app.run('window.confirm = () => false; document.getElementById("full-access").click()');
+    assert.equal(await app.run('fullAccess'), false);
+    await app.run('window.confirm = () => true; document.getElementById("full-access").click()');
+    assert.match(await launch(1), /^Claude \(full access\): --settings .*--dangerously-skip-permissions/);
+    assert.match(await launch(2), /^Codex \(full access\): .*--dangerously-bypass-approvals-and-sandbox/);
+    assert.match(await launch(3), /^Gemini \(full access\): --dangerously-skip-permissions/);
+    await app.run('saveNow()');
+    await until(() => JSON.parse(fs.readFileSync(path.join(data, 'state.json'))).fullAccess === true, 'saved choice');
+    console.log('ok full access is off until confirmed, then reaches all three agents');
     assert.deepEqual(app.errors, []);
     await app.close();
     console.log('PASS');

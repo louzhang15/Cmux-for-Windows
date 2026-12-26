@@ -19,6 +19,7 @@ button:disabled { color: #697080; cursor: default; }
 
 #sidebar { width: 232px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); border-right: 1px solid var(--line); }
 #sidebar > button { padding: 7px 10px; border-color: var(--line); text-align: left; }
+#full-access[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
 #workspaces { flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
 #workspaces li { position: relative; margin-bottom: 2px; }
 .ws { width: 100%; padding: 8px 28px 8px 10px; text-align: left; border-left: 3px solid transparent; }

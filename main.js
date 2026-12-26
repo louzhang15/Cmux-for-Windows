@@ -13,6 +13,7 @@ const AGENTS = {
     commands: ['claude'],
     install: 'npm install -g @anthropic-ai/claude-code',
     args: (sessionId) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : ''}`,
+    fullAccess: '--dangerously-skip-permissions',
   },
   codex: {
     label: 'Codex CLI',
@@ -21,6 +22,7 @@ const AGENTS = {
     // Codex only notifies unfocused terminals by default. This app decides that itself.
     args: () =>
       '-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always',
+    fullAccess: '--dangerously-bypass-approvals-and-sandbox',
   },
   gemini: {
     label: 'Antigravity CLI (Gemini)',
@@ -28,6 +30,7 @@ const AGENTS = {
     commands: ['agy', 'gemini'],
     install: 'winget install --exact --id Google.AntigravityCLI',
     args: () => '',
+    fullAccess: "$(if ($c.Name -like 'gemini*') { '--approval-mode=yolo' } else { '--dangerously-skip-permissions' })",
   },
 };
 
@@ -88,7 +91,7 @@ function startHookServer() {
 }
 
 // The agent is part of the shell's own command line. Typing it into a starting shell loses characters.
-function agentScript(name, sessionId) {
+function agentScript(name, sessionId, fullAccess) {
   const a = AGENTS[name];
   const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
   const refreshPath = `$env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')`;
@@ -96,17 +99,17 @@ function agentScript(name, sessionId) {
     find,
     `if (!$c) { ${refreshPath}; ${find} }`,
     `if (!$c) { Write-Host '${a.label} is not installed.'; if ((Read-Host 'Run "${a.install}" now? (y/n)') -eq 'y') { ${a.install}; ${refreshPath}; ${find} } }`,
-    `if ($c) { & $c ${a.args(sessionId)} }`,
+    `if ($c) { & $c ${a.args(sessionId)} ${fullAccess ? a.fullAccess : ''} }`,
     `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
   ].join('; ');
 }
 
-function spawnPane({ id, agent, sessionId, cwd, cols, rows }) {
+function spawnPane({ id, agent, sessionId, fullAccess, cwd, cols, rows }) {
   if (ptys.has(id)) return;
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
   const args = ['-NoLogo', '-NoExit'];
-  if (agent) args.push('-Command', agentScript(agent, sessionId));
+  if (agent) args.push('-Command', agentScript(agent, sessionId, fullAccess === true));
   const p = pty.spawn('powershell.exe', args, {
     name: 'xterm-256color',
     cols,

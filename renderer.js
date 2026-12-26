@@ -5,6 +5,7 @@ const views = new Map(); // pane id -> {pane, ws, el, term, fit, state, message,
 
 let workspaces = [];
 let active = null;
+let fullAccess = false;
 let env;
 
 const el = (tag, props = {}, ...children) => {
@@ -27,6 +28,7 @@ function saveNow() {
   clearTimeout(saveTimer);
   cmux.save({
     active: workspaces.indexOf(active),
+    fullAccess,
     workspaces: workspaces.map(({ name, cwd, tree, focus }) => ({ name, cwd, tree, focus })),
   });
 }
@@ -91,6 +93,27 @@ function renderSidebar() {
   );
   if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
   document.getElementById('next-unread').disabled = ![...views.values()].some((v) => v.unread);
+}
+
+// ---- full access ----
+
+function toggleFullAccess() {
+  if (!fullAccess && !confirm(
+    'Turn on full access?\n\n' +
+    'Claude, Codex and Gemini will run commands, change or delete any file your Windows account can reach, and use the internet, all without asking you first. ' +
+    'A mistake, or an instruction hidden in a file or web page, can do damage that cannot be undone.\n\n' +
+    'This applies to agents you start from now on, and stays on until you turn it off.'
+  )) return;
+  fullAccess = !fullAccess;
+  renderFullAccess();
+  save();
+}
+
+function renderFullAccess() {
+  const button = document.getElementById('full-access');
+  button.textContent = `Full access: ${fullAccess ? 'on' : 'off'}`;
+  button.title = 'When on, new agents never ask for permission';
+  button.setAttribute('aria-pressed', fullAccess);
 }
 
 // ---- layout ----
@@ -351,8 +374,9 @@ function terminal(v) {
   v.observer.observe(box);
 
   v.running = true;
+  if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, cwd: ws.cwd, cols: term.cols, rows: term.rows })
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
     .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
 }
 
@@ -462,10 +486,13 @@ window.addEventListener('focus', () => {
 window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = addWorkspace;
 document.getElementById('next-unread').onclick = nextUnread;
+document.getElementById('full-access').onclick = toggleFullAccess;
 setInterval(refreshBranches, 15000);
 
 (async () => {
   env = await cmux.init();
+  fullAccess = env.state?.fullAccess === true;
+  renderFullAccess();
   workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
   showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
 })();

@@ -46,6 +46,19 @@ The app's keys do not work while a web page has the focus. Click a pane or the s
 - Antigravity sends them only after you turn on **notifications** in its `/settings`.
 - Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026. The Gemini button runs `agy`, or `gemini` when only that is installed.
 
+## Full access
+
+**Full access** in the sidebar is off at first. Turning it on asks once, then starts every new agent without permission prompts:
+
+| Agent | Option |
+| --- | --- |
+| Claude | `--dangerously-skip-permissions` |
+| Codex | `--dangerously-bypass-approvals-and-sandbox` |
+| Antigravity | `--dangerously-skip-permissions` |
+
+An agent can then change or delete any file your Windows account can reach. Keep work in Git and backups elsewhere.
+Agents that are already running keep the access they started with.
+
 ## Not included
 
 cmux's command line and socket API, SSH workspaces, browser automation, pull request and port display, and themes.
