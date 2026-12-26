@@ -1,0 +1,51 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const Lib = require('../lib');
+
+const leaf = (id) => ({ id, kind: 'shell' });
+
+test('split, find neighbours and remove', () => {
+  let t = Lib.split(leaf('a'), 'a', 'row', leaf('b'));
+  t = Lib.split(t, 'b', 'col', leaf('c'));
+  assert.deepEqual(Lib.leaves(t).map((p) => p.id), ['a', 'b', 'c']);
+  assert.deepEqual(Lib.rects(t).panes[2], { id: 'c', x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
+  assert.equal(Lib.neighbour(t, 'a', 'ArrowRight'), 'b');
+  assert.equal(Lib.neighbour(t, 'c', 'ArrowUp'), 'b');
+  assert.equal(Lib.neighbour(t, 'c', 'ArrowLeft'), 'a');
+  assert.equal(Lib.neighbour(t, 'a', 'ArrowLeft'), undefined);
+  assert.deepEqual(Lib.leaves(Lib.remove(t, 'b')).map((p) => p.id), ['a', 'c']);
+  assert.equal(Lib.remove(leaf('a'), 'a'), null);
+});
+
+test('Claude events map to a status', () => {
+  const s = (ev, current) => Lib.claudeStatus(ev, current);
+  assert.equal(s({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }).state, 'working');
+  assert.equal(s({ hook_event_name: 'PermissionRequest', tool_name: 'Bash' }).state, 'needs');
+  assert.equal(s({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion' }).state, 'needs');
+  assert.equal(s({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }, 'needs').state, 'working');
+  assert.equal(s({ hook_event_name: 'PostToolUse', tool_name: 'Bash', agent_id: 'x' }, 'needs'), null);
+  assert.equal(s({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'm' }), null);
+  assert.equal(s({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }, 'needs'), null);
+  assert.equal(s({ hook_event_name: 'Stop' }).state, 'done');
+});
+
+test('only real notifications count', () => {
+  assert.equal(Lib.oscMessage(9, 'Approval requested'), 'Approval requested');
+  assert.equal(Lib.oscMessage(9, '4;3;'), null);
+  assert.equal(Lib.oscMessage(9, '9;C:\\code'), null);
+  assert.equal(Lib.oscMessage(777, 'notify;Title;Body'), 'Title: Body');
+  assert.equal(Lib.oscMessage(99, 'i=1;Hello'), 'Hello');
+});
+
+test('a finished turn and a question are told apart', () => {
+  assert.equal(Lib.noticeState('Approval requested: npm install'), 'needs');
+  assert.equal(Lib.noticeState('Waiting for you'), 'needs');
+  assert.equal(Lib.noticeState('Added the login page.'), 'done');
+});
+
+test('address bar text', () => {
+  assert.equal(Lib.parseUrl('localhost:3000/x'), 'http://localhost:3000/x');
+  assert.equal(Lib.parseUrl('github.com'), 'https://github.com');
+  assert.equal(Lib.parseUrl('two words'), 'https://www.google.com/search?q=two%20words');
+  assert.equal(Lib.parseUrl('javascript:alert(1)').startsWith('https://www.google.com/'), true);
+});

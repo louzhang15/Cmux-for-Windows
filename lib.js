@@ -1,0 +1,105 @@
+// Pure functions shared by the window and the tests.
+const Lib = {
+  // A layout is a leaf {id, kind, ...} or a split {dir: 'row' | 'col', ratio, a, b}.
+  leaves(node) {
+    return !node ? [] : node.a ? [...Lib.leaves(node.a), ...Lib.leaves(node.b)] : [node];
+  },
+
+  split(node, id, dir, leaf) {
+    if (node.id === id) return { dir, ratio: 0.5, a: node, b: leaf };
+    if (!node.a) return node;
+    return { ...node, a: Lib.split(node.a, id, dir, leaf), b: Lib.split(node.b, id, dir, leaf) };
+  },
+
+  remove(node, id) {
+    if (node.id === id) return null;
+    if (!node.a) return node;
+    const a = Lib.remove(node.a, id);
+    const b = Lib.remove(node.b, id);
+    return a && b ? { ...node, a, b } : a || b;
+  },
+
+  // Rectangles as fractions of the workspace area. Panes are positioned with these
+  // and never moved in the DOM, because moving a webview reloads its page.
+  rects(node, r = { x: 0, y: 0, w: 1, h: 1 }, out = { panes: [], bars: [] }) {
+    if (!node.a) {
+      out.panes.push({ id: node.id, ...r });
+      return out;
+    }
+    const row = node.dir === 'row';
+    const first = row ? { ...r, w: r.w * node.ratio } : { ...r, h: r.h * node.ratio };
+    const second = row
+      ? { ...r, x: r.x + first.w, w: r.w - first.w }
+      : { ...r, y: r.y + first.h, h: r.h - first.h };
+    out.bars.push({ node, dir: node.dir, x: second.x, y: second.y, area: r });
+    Lib.rects(node.a, first, out);
+    Lib.rects(node.b, second, out);
+    return out;
+  },
+
+  neighbour(tree, id, key) {
+    const { panes } = Lib.rects(tree);
+    const from = panes.find((p) => p.id === id);
+    const e = 1e-6;
+    const overlapsY = (p) => p.y < from.y + from.h - e && p.y + p.h > from.y + e;
+    const overlapsX = (p) => p.x < from.x + from.w - e && p.x + p.w > from.x + e;
+    const touches = {
+      ArrowLeft: (p) => overlapsY(p) && Math.abs(p.x + p.w - from.x) < e,
+      ArrowRight: (p) => overlapsY(p) && Math.abs(from.x + from.w - p.x) < e,
+      ArrowUp: (p) => overlapsX(p) && Math.abs(p.y + p.h - from.y) < e,
+      ArrowDown: (p) => overlapsX(p) && Math.abs(from.y + from.h - p.y) < e,
+    }[key];
+    return panes.find(touches)?.id;
+  },
+
+  // Maps a Claude Code hook event to {state, message, alert}, or null for no change.
+  claudeStatus(ev, current) {
+    const needs = (message) => ({ state: 'needs', message, alert: true });
+    switch (ev.hook_event_name) {
+      case 'UserPromptSubmit':
+        return { state: 'working', message: ev.prompt || '' };
+      case 'PermissionRequest':
+        return needs(`Permission needed: ${ev.tool_name}`);
+      case 'PreToolUse':
+        if (ev.tool_name === 'AskUserQuestion') return needs('Claude has a question');
+        // falls through
+      case 'PostToolUse':
+        // A subagent's tool call must not clear a prompt that is still on screen.
+        return ev.agent_id && current === 'needs' ? null : { state: 'working' };
+      case 'Notification':
+        return ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'].includes(
+          ev.notification_type
+        ) && current !== 'needs'
+          ? needs(ev.message)
+          : null;
+      case 'Stop':
+        return { state: 'done', message: ev.last_assistant_message || 'Finished', alert: true };
+      case 'StopFailure':
+        return { state: 'done', message: 'Stopped by an error', alert: true };
+      default:
+        return null;
+    }
+  },
+
+  // Text of an OSC 9 / 99 / 777 desktop notification, or null when it is something else.
+  oscMessage(code, data) {
+    if (code === 9) return /^\d+;/.test(data) ? null : data; // 9;4 is progress, 9;9 is the folder
+    if (code === 777) return data.startsWith('notify;') ? data.split(';').slice(1).join(': ') : null;
+    return data.slice(data.indexOf(';') + 1) || null;
+  },
+
+  // Codex and Antigravity send one kind of notification for a finished turn and for a question.
+  noticeState(message) {
+    return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
+  },
+
+  parseUrl(text) {
+    const t = text.trim();
+    if (/^https?:\/\//i.test(t)) return t;
+    if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(t)) return 'http://' + t;
+    if (/^[^\s/]+\.[^\s]+$/.test(t)) return 'https://' + t;
+    return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+  },
+};
+
+if (typeof module !== 'undefined') module.exports = Lib;

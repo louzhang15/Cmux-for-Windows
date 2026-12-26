@@ -1,0 +1,268 @@
+const { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, shell } = require('electron');
+const { execFile } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const pty = require('node-pty');
+
+const AGENTS = {
+  claude: {
+    label: 'Claude Code',
+    commands: ['claude'],
+    install: 'npm install -g @anthropic-ai/claude-code',
+    args: (sessionId) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : ''}`,
+  },
+  codex: {
+    label: 'Codex CLI',
+    commands: ['codex'],
+    install: 'npm install -g @openai/codex',
+    // Codex only notifies unfocused terminals by default. This app decides that itself.
+    args: () =>
+      '-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always',
+  },
+  gemini: {
+    label: 'Antigravity CLI (Gemini)',
+    // Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026.
+    commands: ['agy', 'gemini'],
+    install: 'winget install --exact --id Google.AntigravityCLI',
+    args: () => '',
+  },
+};
+
+const HIGH_WATER = 1_000_000;
+const token = crypto.randomUUID();
+const ptys = new Map();
+let win;
+let hookPort;
+let quitting = false;
+
+const quote = (s) => s.replaceAll("'", "''");
+const stateFile = () => path.join(app.getPath('userData'), 'state.json');
+const hooksFile = () => path.join(app.getPath('userData'), 'claude-hooks.json');
+const send = (channel, ...args) => win && !win.isDestroyed() && win.webContents.send(channel, ...args);
+
+// Claude Code posts its own events here, so its status is reported and never guessed.
+function startHookServer() {
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.headers['x-cmux-token'] !== token) return res.writeHead(403).end();
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      res.writeHead(200).end();
+      try {
+        const e = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        send('hook', req.headers['x-cmux-pane'], {
+          hook_event_name: e.hook_event_name,
+          session_id: e.session_id,
+          agent_id: e.agent_id,
+          tool_name: e.tool_name,
+          notification_type: e.notification_type,
+          message: e.message,
+          prompt: e.prompt?.slice(0, 200),
+          last_assistant_message: e.last_assistant_message?.slice(0, 200),
+        });
+      } catch (err) {
+        console.error('Bad hook payload', err.message);
+      }
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      hookPort = server.address().port;
+      const hook = {
+        type: 'http',
+        url: `http://127.0.0.1:${hookPort}/`,
+        timeout: 5,
+        headers: { 'X-Cmux-Token': '$CMUX_TOKEN', 'X-Cmux-Pane': '$CMUX_PANE' },
+        allowedEnvVars: ['CMUX_TOKEN', 'CMUX_PANE'],
+      };
+      const events = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure'];
+      const hooks = Object.fromEntries(events.map((e) => [e, [{ hooks: [hook] }]]));
+      fs.writeFileSync(hooksFile(), JSON.stringify({ hooks }, null, 2));
+      resolve();
+    });
+  });
+}
+
+// The agent is part of the shell's own command line. Typing it into a starting shell loses characters.
+function agentScript(name, sessionId) {
+  const a = AGENTS[name];
+  const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
+  const refreshPath = `$env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')`;
+  return [
+    find,
+    `if (!$c) { ${refreshPath}; ${find} }`,
+    `if (!$c) { Write-Host '${a.label} is not installed.'; if ((Read-Host 'Run "${a.install}" now? (y/n)') -eq 'y') { ${a.install}; ${refreshPath}; ${find} } }`,
+    `if ($c) { & $c ${a.args(sessionId)} }`,
+    `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
+  ].join('; ');
+}
+
+function spawnPane({ id, agent, sessionId, cwd, cols, rows }) {
+  if (ptys.has(id)) return;
+  if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
+  if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
+  const args = ['-NoLogo', '-NoExit'];
+  if (agent) args.push('-Command', agentScript(agent, sessionId));
+  const p = pty.spawn('powershell.exe', args, {
+    name: 'xterm-256color',
+    cols,
+    rows,
+    cwd: fs.existsSync(cwd) ? cwd : os.homedir(),
+    env: { ...process.env, COLORTERM: 'truecolor', CMUX_PANE: id, CMUX_TOKEN: token },
+  });
+  const pane = { pty: p, buffer: '', timer: null, unread: 0 };
+  ptys.set(id, pane);
+
+  const flush = () => {
+    pane.timer = null;
+    pane.unread += pane.buffer.length;
+    send('pty:data', id, pane.buffer);
+    pane.buffer = '';
+    if (pane.unread > HIGH_WATER) p.pause();
+  };
+  p.onData((data) => {
+    pane.buffer += data;
+    pane.timer ??= setTimeout(flush, 8);
+  });
+  p.onExit(() => {
+    clearTimeout(pane.timer);
+    if (pane.buffer) flush();
+    if (ptys.get(id) === pane) ptys.delete(id);
+    send('pty:exit', id);
+  });
+}
+
+function killPane(id) {
+  const pane = ptys.get(id);
+  ptys.delete(id);
+  try {
+    pane?.pty.kill();
+  } catch {
+    // The process has already exited.
+  }
+}
+
+function openExternal(url) {
+  if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+}
+
+ipcMain.handle('init', () => {
+  let state = null;
+  try {
+    state = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      // Keep an unreadable file for recovery. The next save would overwrite it.
+      fs.renameSync(stateFile(), `${stateFile()}.bad`);
+    }
+  }
+  return { state, build: Number(os.release().split('.')[2]), home: os.homedir() };
+});
+ipcMain.on('save', (_e, state) => {
+  fs.writeFileSync(stateFile() + '.tmp', JSON.stringify(state, null, 2));
+  fs.renameSync(stateFile() + '.tmp', stateFile());
+});
+ipcMain.handle('pick-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Folder for the workspace' });
+  return r.filePaths[0];
+});
+ipcMain.handle('branch', (_e, cwd) =>
+  new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'branch', '--show-current'], { windowsHide: true }, (err, out) =>
+      resolve(err ? '' : out.trim())
+    );
+  })
+);
+ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts));
+ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.pty.write(data));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.get(id)?.pty.resize(cols, rows));
+ipcMain.on('pty:kill', (_e, id) => killPane(id));
+ipcMain.on('pty:ack', (_e, id, n) => {
+  const pane = ptys.get(id);
+  if (!pane) return;
+  const wasFull = pane.unread > HIGH_WATER;
+  pane.unread -= n;
+  if (wasFull && pane.unread <= HIGH_WATER) pane.pty.resume();
+});
+ipcMain.on('copy', (_e, text) => clipboard.writeText(text.replace(/\r?\n/g, '\r\n')));
+ipcMain.handle('paste', async () => ({ text: await clipboard.readText(), image: await clipboard.has('image/png') }));
+ipcMain.on('open-external', (_e, url) => openExternal(url));
+ipcMain.on('notify', (_e, id, title, body) => {
+  win.flashFrame(true);
+  if (process.env.CMUX_HIDDEN) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    send('focus-pane', id);
+  });
+  n.show();
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 860,
+    show: !process.env.CMUX_HIDDEN, // The tests must not take the keyboard from the user.
+    minWidth: 640,
+    minHeight: 400,
+    title: 'cmux for Windows',
+    backgroundColor: '#16181d',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, webviewTag: true },
+  });
+  win.loadFile('index.html');
+  win.on('focus', () => win.flashFrame(false));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-attach-webview', (_e, prefs) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+  });
+  win.webContents.on('did-attach-webview', (_e, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) guest.loadURL(url);
+      return { action: 'deny' };
+    });
+  });
+  win.on('close', async (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    const busy = await win.webContents.executeJavaScript('busyCount()').catch(() => 0);
+    if (busy) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: `${busy} agent${busy > 1 ? 's are' : ' is'} still working.`,
+        detail: 'Closing the window stops them.',
+        buttons: ['Close and stop them', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response === 1) return;
+    }
+    quitting = true;
+    for (const id of [...ptys.keys()]) killPane(id);
+    // node-pty needs a moment to end the whole process tree of each pane.
+    setTimeout(() => app.quit(), 600);
+  });
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.setAppUserModelId(process.execPath);
+  Menu.setApplicationMenu(null); // Its Ctrl+R and Ctrl+W would reload or close the window.
+  app.on('second-instance', () => {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(startHookServer).then(createWindow);
+}

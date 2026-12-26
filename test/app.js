@@ -1,0 +1,90 @@
+// End to end check of the real window with a real PowerShell.
+const assert = require('node:assert');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { start, until, sleep } = require('./driver');
+
+(async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-test-'));
+  const project = path.join(data, 'my project');
+  fs.mkdirSync(project);
+  execFileSync('git', ['init', '-q', '-b', 'feature-x', project]);
+  const seed = { active: 0, workspaces: [
+    { name: 'one', cwd: project, tree: { id: 'p1', kind: 'shell' }, focus: 'p1' },
+    { name: 'two', cwd: data, tree: { id: 'p9', kind: 'choose' }, focus: 'p9' },
+  ] };
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify(seed));
+  let app = await start(data);
+  const has = (text) => until(async () => (await app.screen()).includes(text), text);
+  const line = async (text) => { await app.type(text); await app.run('cmux.write(active.focus, "\\r")'); };
+  try {
+    await has('my project>');
+    await until(() => app.run('document.querySelector(".ws .meta")?.textContent === "feature-x"'), 'git branch');
+    console.log('ok shell opens in the workspace folder, branch shown');
+
+    await line('echo ("a" + "b" * 3)');
+    await has('abbb');
+    const before = await app.run('cmux.paste()');
+    if (before.image) throw new Error('The clipboard holds an image that this test would destroy. Clear it first.');
+    await app.run('cmux.copy("echo pasted-once")');
+    await app.key('V', 2, 86); // Ctrl+V with Caps Lock on
+    await has('echo pasted-once');
+    await sleep(300);
+    assert.equal((await app.screen()).match(/pasted-once/g).length, 1);
+    await app.run(`cmux.copy(${JSON.stringify(before.text)})`);
+    await app.key('c', 2, 67);
+    console.log('ok typing, and one paste with Caps Lock on');
+
+    await line('1..30000 | % { "row $_" }; echo flood-end');
+    await until(async () => /row 30000\s+flood-end/.test(await app.screen()), 'flood', 60000);
+    assert.equal((await app.screen()).match(/^row 29\d{3}$/gm).length, 1000);
+    console.log('ok 30,000 lines arrive complete');
+
+    await app.key('D', 10, 68);
+    assert.equal(await app.run('Lib.leaves(active.tree).length'), 2);
+    await app.key('4', 0, 52);
+    await has('my project>');
+    await app.key('E', 10, 69);
+    await app.key('5', 0, 53);
+    assert.equal(await app.run('document.querySelectorAll("webview").length'), 1);
+    await app.run('focusPane("p1")');
+    console.log('ok splits and browser pane');
+
+    const port = JSON.parse(fs.readFileSync(path.join(data, 'claude-hooks.json'))).hooks.Stop[0].hooks[0].url;
+    assert.equal((await fetch(port, { method: 'POST', body: '{}' })).status, 403);
+    await app.key('2', 2, 50); // workspace two
+    await app.run(`views.get('p1').pane.kind = 'claude'`);
+    const post = (o) => app.run(`cmux.write('p1', ${JSON.stringify(`irm ${port} -Method Post -Headers @{'X-Cmux-Token'=$env:CMUX_TOKEN;'X-Cmux-Pane'=$env:CMUX_PANE} -Body '${JSON.stringify(o)}'\r`)})`);
+    const id = '11111111-2222-3333-4444-555555555555';
+    await post({ hook_event_name: 'UserPromptSubmit', prompt: 'do it', session_id: id });
+    await until(() => app.run(`views.get('p1').state === 'working'`), 'working');
+    await post({ hook_event_name: 'PermissionRequest', tool_name: 'Bash' });
+    await until(() => app.run(`views.get('p1').state === 'needs' && views.get('p1').unread`), 'needs');
+    assert.equal(await app.run('document.querySelector(".ws").classList.contains("unread")'), true);
+    await app.key('U', 10, 85);
+    assert.equal(await app.run('active.focus + views.get("p1").unread'), 'p1false');
+    await post({ hook_event_name: 'Stop' });
+    await until(() => app.run(`views.get('p1').state === 'done'`), 'done');
+    await app.run(`views.get('p1').pane.kind = 'shell'`);
+    console.log('ok hook status, waiting mark and jump');
+
+    assert.deepEqual(app.errors, []);
+    await app.close();
+    app = await start(data);
+    assert.equal(await app.run('Lib.leaves(workspaces[0].tree).map((p) => p.kind).join()'), 'shell,shell,browser');
+    assert.equal(await app.run('Lib.leaves(workspaces[0].tree)[0].sessionId'), id);
+    await has('my project>');
+    console.log('ok layout and session survive a restart');
+    assert.deepEqual(app.errors, []);
+    await app.close();
+    console.log('PASS');
+  } catch (err) {
+    console.error(err, app.errors, app.log());
+    try { console.error(await app.screen()); } catch {}
+    await app.close().catch(() => {});
+    process.exitCode = 1;
+  }
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+})();

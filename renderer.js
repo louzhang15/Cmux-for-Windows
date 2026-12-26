@@ -1,0 +1,471 @@
+const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser' };
+const STATES = { working: 'Working', needs: 'Needs you', done: 'Finished' };
+const stage = document.getElementById('stage');
+const views = new Map(); // pane id -> {pane, ws, el, term, fit, state, message, unread, ...}
+
+let workspaces = [];
+let active = null;
+let env;
+
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const focusedView = () => active && views.get(active.focus);
+const newPane = () => ({ id: crypto.randomUUID(), kind: 'choose' });
+const isAgent = (v) => v.running && ['claude', 'codex', 'gemini'].includes(v.pane.kind);
+const busyCount = () => [...views.values()].filter((v) => isAgent(v) && v.state === 'working').length;
+window.busyCount = busyCount; // main.js asks before it closes the window
+
+let saveTimer;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 300);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  cmux.save({
+    active: workspaces.indexOf(active),
+    workspaces: workspaces.map(({ name, cwd, tree, focus }) => ({ name, cwd, tree, focus })),
+  });
+}
+
+// ---- workspaces ----
+
+async function addWorkspace() {
+  const cwd = await cmux.pickFolder();
+  if (!cwd) return;
+  const pane = newPane();
+  const ws = { name: cwd.split(/[\\/]/).filter(Boolean).pop(), cwd, tree: pane, focus: pane.id, branch: '' };
+  workspaces.push(ws);
+  showWorkspace(ws);
+}
+
+function showWorkspace(ws) {
+  active = ws;
+  for (const pane of ws ? Lib.leaves(ws.tree) : []) if (!views.has(pane.id)) createView(ws, pane);
+  layout();
+  if (ws) focusPane(ws.focus);
+  refreshBranches();
+}
+
+function closeWorkspace(ws) {
+  const open = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter(Boolean);
+  if (open.some((v) => isAgent(v) && v.state === 'working') && !confirm(`An agent is still working in ${ws.name}. Stop it?`)) return;
+  open.forEach(destroyView);
+  const i = workspaces.indexOf(ws);
+  workspaces.splice(i, 1);
+  if (active === ws) showWorkspace(workspaces[Math.min(i, workspaces.length - 1)] || null);
+  else renderSidebar();
+  save();
+}
+
+async function refreshBranches() {
+  await Promise.all(workspaces.map(async (ws) => (ws.branch = await cmux.branch(ws.cwd))));
+  renderSidebar();
+}
+
+function renderSidebar() {
+  const list = document.getElementById('workspaces');
+  const hadFocus = list.contains(document.activeElement);
+  list.replaceChildren(
+    ...workspaces.map((ws, i) => {
+      const agents = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter((v) => v?.state);
+      const top = ['needs', 'working', 'done'].flatMap((s) => agents.filter((v) => v.state === s))[0];
+      const button = el('button', { className: 'ws', title: `${ws.cwd}${i < 9 ? `\nCtrl+${i + 1}` : ''}`, onclick: () => showWorkspace(ws) },
+        el('span', { className: 'name', textContent: ws.name }));
+      if (ws.branch) button.append(el('span', { className: 'meta', textContent: ws.branch }));
+      if (top) {
+        const status = el('span', { className: 'status', textContent: `${LABELS[top.pane.kind]}: ${STATES[top.state]}` });
+        status.dataset.state = top.state;
+        button.append(status);
+        if (top.message) button.append(el('span', { className: 'meta', textContent: top.message }));
+      }
+      button.classList.toggle('unread', agents.some((v) => v.unread));
+      button.setAttribute('aria-current', ws === active);
+      const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
+      close.setAttribute('aria-label', `Close workspace ${ws.name}`);
+      return el('li', {}, button, close);
+    })
+  );
+  if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
+  document.getElementById('next-unread').disabled = ![...views.values()].some((v) => v.unread);
+}
+
+// ---- layout ----
+
+function layout() {
+  stage.querySelectorAll('.bar, .empty').forEach((n) => n.remove());
+  const visible = new Set();
+  if (active) {
+    const { panes, bars } = Lib.rects(active.tree);
+    for (const r of panes) {
+      visible.add(r.id);
+      Object.assign(views.get(r.id).el.style, {
+        left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%',
+      });
+    }
+    for (const b of bars) stage.append(createBar(b));
+  } else {
+    stage.append(el('div', { className: 'empty', textContent: 'Choose "New workspace" and pick a project folder.' }));
+  }
+  for (const [id, v] of views) v.el.classList.toggle('hidden', !visible.has(id));
+  save();
+}
+
+function createBar({ node, dir, x, y, area }) {
+  const row = dir === 'row';
+  const bar = el('div', { className: `bar ${dir}` });
+  Object.assign(bar.style, { left: x * 100 + '%', top: y * 100 + '%', [row ? 'height' : 'width']: (row ? area.h : area.w) * 100 + '%' });
+  bar.onpointerdown = (down) => {
+    bar.setPointerCapture(down.pointerId);
+    document.body.classList.add('dragging');
+    let ratio = node.ratio;
+    bar.onpointermove = (e) => {
+      const s = stage.getBoundingClientRect();
+      const at = row ? ((e.clientX - s.left) / s.width - area.x) / area.w : ((e.clientY - s.top) / s.height - area.y) / area.h;
+      ratio = Math.min(0.9, Math.max(0.1, at));
+      if (row) bar.style.left = (area.x + area.w * ratio) * 100 + '%';
+      else bar.style.top = (area.y + area.h * ratio) * 100 + '%';
+    };
+    // Panes resize once, on release. Every resize makes the agents repaint their whole screen.
+    bar.onlostpointercapture = () => {
+      document.body.classList.remove('dragging');
+      node.ratio = ratio;
+      layout();
+    };
+  };
+  return bar;
+}
+
+function splitPane(id, dir) {
+  const { ws } = views.get(id);
+  const pane = newPane();
+  ws.tree = Lib.split(ws.tree, id, dir, pane);
+  ws.focus = pane.id;
+  showWorkspace(ws);
+}
+
+function closePane(id) {
+  const v = views.get(id);
+  if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[v.pane.kind]} is still working. Stop it?`)) return;
+  destroyView(v);
+  v.ws.tree = Lib.remove(v.ws.tree, id) || newPane();
+  v.ws.focus = Lib.leaves(v.ws.tree)[0].id;
+  showWorkspace(v.ws);
+}
+
+function focusPane(id) {
+  const v = views.get(id);
+  v.ws.focus = id;
+  if (v.ws !== active) return showWorkspace(v.ws);
+  for (const other of views.values()) other.el.classList.toggle('focused', other === v);
+  (v.term || v.el.querySelector('.chooser button, .browser input'))?.focus();
+  markRead(v);
+  save();
+}
+
+// ---- status ----
+
+function setStatus(v, { state, message, alert }) {
+  v.state = state;
+  if (message !== undefined) v.message = message.split('\n')[0].slice(0, 200);
+  const seen = document.hasFocus() && v === focusedView();
+  if (alert && !seen) {
+    v.unread = true;
+    cmux.notify(v.pane.id, `${LABELS[v.pane.kind]} in ${v.ws.name}`, v.message || STATES[state]);
+  }
+  if (state === 'working') v.unread = false;
+  renderStatus(v);
+}
+
+function renderStatus(v) {
+  const s = v.el.querySelector('.status');
+  s.textContent = STATES[v.state] || '';
+  s.dataset.state = v.state || '';
+  s.title = v.message || '';
+  v.el.classList.toggle('unread', !!v.unread);
+  renderSidebar();
+}
+
+function markRead(v) {
+  if (!v.unread) return;
+  v.unread = false;
+  renderStatus(v);
+}
+
+function nextUnread() {
+  const order = ['needs', 'done'];
+  const v = [...views.values()].filter((x) => x.unread).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))[0];
+  if (v) focusPane(v.pane.id);
+}
+
+// ---- panes ----
+
+function createView(ws, pane) {
+  const button = (text, title, fn) => {
+    const b = el('button', { textContent: text, title, onclick: fn });
+    b.setAttribute('aria-label', title);
+    return b;
+  };
+  const body = el('div', { className: 'body' });
+  const root = el('section', { className: 'pane' },
+    el('header', {},
+      el('span', { className: 'title', textContent: LABELS[pane.kind] || 'New pane' }),
+      el('span', { className: 'status' }),
+      button('Right', 'Split right (Ctrl+Shift+D)', () => splitPane(pane.id, 'row')),
+      button('Down', 'Split down (Ctrl+Shift+E)', () => splitPane(pane.id, 'col')),
+      button('×', 'Close pane (Ctrl+Shift+W)', () => closePane(pane.id))),
+    body);
+  const v = { pane, ws, el: root, body };
+  views.set(pane.id, v);
+  root.addEventListener('focusin', () => {
+    if (active?.focus !== pane.id) focusPane(pane.id);
+    else markRead(v);
+  });
+  stage.append(root);
+  if (pane.kind === 'choose') chooser(v);
+  else if (pane.kind === 'browser') browser(v);
+  else terminal(v);
+  return v;
+}
+
+function destroyView(v) {
+  views.delete(v.pane.id);
+  v.observer?.disconnect();
+  clearTimeout(v.fitTimer);
+  clearTimeout(v.quietTimer);
+  clearInterval(v.blankTimer);
+  if (v.term) {
+    cmux.kill(v.pane.id);
+    v.term.dispose();
+  }
+  v.el.remove();
+}
+
+function chooser(v) {
+  const kinds = Object.keys(LABELS);
+  const start = (kind) => {
+    v.pane.kind = kind;
+    destroyView(v);
+    createView(v.ws, v.pane);
+    layout();
+    focusPane(v.pane.id);
+  };
+  const box = el('div', { className: 'chooser' },
+    ...kinds.map((k, i) => el('button', { onclick: () => start(k) }, LABELS[k], el('kbd', { textContent: i + 1 }))));
+  box.onkeydown = (e) => {
+    if (!e.ctrlKey && !e.altKey && kinds[e.key - 1]) start(kinds[e.key - 1]);
+  };
+  v.body.append(box);
+}
+
+function browser(v) {
+  const input = el('input', { type: 'text', placeholder: 'Address or search', value: v.pane.url || '' });
+  input.setAttribute('aria-label', 'Address');
+  const web = document.createElement('webview');
+  const nav = (text, label, fn) => {
+    const b = el('button', { type: 'button', textContent: text, title: label, onclick: fn });
+    b.setAttribute('aria-label', label);
+    return b;
+  };
+  const form = el('form', {},
+    nav('←', 'Back', () => web.src && web.goBack()),
+    nav('→', 'Forward', () => web.src && web.goForward()),
+    nav('↻', 'Reload', () => web.src && web.reload()),
+    input);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    web.src = Lib.parseUrl(input.value);
+  };
+  const moved = (e) => {
+    if (e.isMainFrame === false) return;
+    input.value = v.pane.url = e.url;
+    save();
+  };
+  web.addEventListener('did-navigate', moved);
+  web.addEventListener('did-navigate-in-page', moved);
+  web.addEventListener('did-fail-load', (e) => {
+    if (e.isMainFrame && e.errorCode !== -3) v.el.querySelector('.status').textContent = `${e.errorDescription} ${e.validatedURL}`;
+  });
+  web.addEventListener('did-start-loading', () => (v.el.querySelector('.status').textContent = ''));
+  if (v.pane.url) web.src = v.pane.url;
+  v.body.append(el('div', { className: 'browser' }, form, web));
+}
+
+function terminal(v) {
+  const { pane, ws } = v;
+  const agent = pane.kind === 'shell' ? null : pane.kind;
+  const box = el('div', { className: 'term' });
+  v.body.append(box);
+  const openLink = (e, url) => e.ctrlKey && cmux.openExternal(url);
+  const term = (v.term = new Terminal({
+    fontFamily: '"Cascadia Mono", Consolas, monospace',
+    fontSize: 13,
+    scrollback: 5000,
+    windowsPty: { backend: 'conpty', buildNumber: env.build },
+    linkHandler: { activate: openLink },
+    theme: { background: '#16181d', foreground: '#e3e6ec', selectionBackground: '#3d5a80' },
+  }));
+  v.fit = new FitAddon.FitAddon();
+  term.loadAddon(v.fit);
+  term.loadAddon(new WebLinksAddon.WebLinksAddon(openLink));
+  term.open(box);
+  v.fit.fit();
+
+  term.onData((data) => {
+    cmux.write(pane.id, data);
+    if (!isAgent(v)) return;
+    if (agent === 'claude') {
+      // Claude sends no event when a turn is interrupted.
+      if (data === '\x1b' && v.state === 'working') setStatus(v, { state: null });
+    } else if (data === '\r') setStatus(v, { state: 'working' });
+  });
+  term.buffer.onBufferChange((buffer) => buffer.type === 'alternate' && repairBlankStart(v));
+  term.onResize(({ cols, rows }) => cmux.resize(pane.id, cols, rows));
+  term.attachCustomKeyEventHandler((e) => terminalKey(v, e));
+
+  const alert = (message) => {
+    // Claude reports through its hooks, so a second signal would only be a duplicate.
+    if (isAgent(v) && agent !== 'claude') setStatus(v, { state: Lib.noticeState(message), message, alert: true });
+  };
+  for (const code of [9, 99, 777]) {
+    term.parser.registerOscHandler(code, (data) => {
+      const message = Lib.oscMessage(code, data);
+      if (message) alert(message);
+      return true;
+    });
+  }
+  term.onBell(() => v.state === 'working' && alert('Waiting for you'));
+  term.parser.registerOscHandler(7770, () => {
+    v.running = false;
+    setStatus(v, { state: null, message: '' });
+    return true;
+  });
+
+  v.observer = new ResizeObserver(() => {
+    clearTimeout(v.fitTimer);
+    v.fitTimer = setTimeout(() => box.clientWidth > 40 && box.clientHeight > 20 && v.fit.fit(), 80);
+  });
+  v.observer.observe(box);
+
+  v.running = true;
+  cmux
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, cwd: ws.cwd, cols: term.cols, rows: term.rows })
+    .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
+}
+
+// Claude Code on Windows sometimes starts with an empty full screen view, and only a resize repairs it.
+function repairBlankStart(v) {
+  let checks = 10;
+  clearInterval(v.blankTimer);
+  v.blankTimer = setInterval(() => {
+    const { active: buffer } = v.term.buffer;
+    if (buffer.type !== 'alternate' || checks-- === 0) return clearInterval(v.blankTimer);
+    for (let i = 0; i < v.term.rows; i++) if (buffer.getLine(i)?.translateToString(true).trim()) return;
+    cmux.resize(v.pane.id, v.term.cols, v.term.rows - 1);
+    setTimeout(() => cmux.resize(v.pane.id, v.term.cols, v.term.rows), 150);
+  }, 1500);
+}
+
+// ---- keyboard ----
+
+function appShortcut(e) {
+  // e.key follows the keyboard layout, and lower case makes Caps Lock irrelevant.
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey && e.shiftKey && !e.altKey) {
+    if (key === 'n') return addWorkspace;
+    if (key === 'u') return nextUnread;
+    if (!active) return;
+    if (key === 'd') return () => splitPane(active.focus, 'row');
+    if (key === 'e') return () => splitPane(active.focus, 'col');
+    if (key === 'w') return () => closePane(active.focus);
+  } else if (e.ctrlKey && e.altKey && active && e.key.startsWith('Arrow')) {
+    const id = Lib.neighbour(active.tree, active.focus, e.key);
+    return () => id && focusPane(id);
+  } else if (e.ctrlKey && !e.altKey && workspaces[key - 1]) {
+    return () => showWorkspace(workspaces[key - 1]);
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  const run = appShortcut(e);
+  if (!run) return;
+  e.preventDefault();
+  e.stopPropagation();
+  run();
+}, true);
+
+// Returning false keeps the key from xterm. preventDefault also stops the browser's own paste event.
+function terminalKey(v, e) {
+  const key = e.key.toLowerCase();
+  const take = (fn) => {
+    e.preventDefault();
+    if (e.type === 'keydown') fn();
+    return false;
+  };
+  if (e.ctrlKey && !e.altKey && key === 'v') return take(() => paste(v));
+  if (e.ctrlKey && !e.altKey && key === 'c' && (e.shiftKey || v.term.hasSelection())) {
+    return take(() => {
+      if (v.term.hasSelection()) cmux.copy(v.term.getSelection());
+      v.term.clearSelection();
+    });
+  }
+  // Claude, Codex and Antigravity all read Ctrl+J as "new line".
+  if (key === 'enter' && (e.shiftKey || e.ctrlKey) && isAgent(v)) return take(() => cmux.write(v.pane.id, '\n'));
+  return true;
+}
+
+async function paste(v) {
+  const { text, image } = await cmux.paste();
+  if (text) v.term.paste(text);
+  else if (image && v.pane.kind === 'claude') cmux.write(v.pane.id, '\x1bv'); // Alt+V reads the image itself
+}
+
+// ---- events from the main process ----
+
+cmux.onData((id, data) => {
+  const v = views.get(id);
+  if (!v?.term) return cmux.ack(id, data.length);
+  v.term.write(data, () => cmux.ack(id, data.length));
+  if (v.pane.kind !== 'claude' && v.state === 'working') {
+    // Codex and Antigravity animate while they work, so silence means the turn is over.
+    clearTimeout(v.quietTimer);
+    v.quietTimer = setTimeout(() => v.state === 'working' && setStatus(v, { state: null }), 6000);
+  }
+});
+cmux.onExit((id) => {
+  const v = views.get(id);
+  if (!v?.term) return;
+  v.running = false;
+  setStatus(v, { state: null, message: '' });
+  v.term.write('\r\n[Process ended. Close this pane or split a new one.]\r\n');
+});
+cmux.onHook((id, ev) => {
+  const v = views.get(id);
+  if (!v) return;
+  if (ev.hook_event_name === 'UserPromptSubmit' && v.pane.sessionId !== ev.session_id) {
+    // Saved only now, because a session without a prompt cannot be resumed.
+    v.pane.sessionId = ev.session_id;
+    save();
+  }
+  const status = Lib.claudeStatus(ev, v.state);
+  if (status) setStatus(v, status);
+});
+cmux.onFocusPane((id) => views.has(id) && focusPane(id));
+
+window.addEventListener('focus', () => {
+  const v = focusedView();
+  if (v) markRead(v);
+});
+window.addEventListener('beforeunload', saveNow);
+document.getElementById('new-workspace').onclick = addWorkspace;
+document.getElementById('next-unread').onclick = nextUnread;
+setInterval(refreshBranches, 15000);
+
+(async () => {
+  env = await cmux.init();
+  workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
+  showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
+})();

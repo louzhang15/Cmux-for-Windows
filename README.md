@@ -1,0 +1,55 @@
+# cmux for Windows
+
+A window for running Claude Code, Codex and Google's Antigravity CLI (Gemini) side by side on Windows.
+It recreates the core ideas of [cmux](https://github.com/manaflow-ai/cmux), which runs only on macOS.
+All code here is new. No cmux code was copied.
+
+## Start
+
+Needs Windows 11, Node.js 22.12 or later, and Git.
+
+```powershell
+npm install
+npm start
+```
+
+Choose **New workspace**, pick a project folder, then pick what to run in the pane.
+If an agent is not installed, the pane shows the install command and asks before it runs it.
+
+## What it does
+
+- Each workspace is one project folder. The sidebar shows its git branch, agent status and latest message.
+- Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell or a web browser.
+- A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
+- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Ctrl+Shift+N | New workspace |
+| Ctrl+1 to Ctrl+9 | Go to workspace |
+| Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
+| Ctrl+Alt+arrows | Move between panes |
+| Ctrl+Shift+W | Close pane |
+| Ctrl+Shift+U | Go to the next waiting agent |
+| Ctrl+C / Ctrl+V | Copy a selection / paste |
+| Shift+Enter | New line in an agent's prompt |
+| Ctrl+click | Open a link |
+
+The app's keys do not work while a web page has the focus. Click a pane or the sidebar first.
+
+## Agent status
+
+- Claude reports its own status through hooks. The app passes them with `--settings`, so your Claude settings stay unchanged.
+- Codex sends terminal notifications, which the app turns on for its own panes.
+- Antigravity sends them only after you turn on **notifications** in its `/settings`.
+- Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026. The Gemini button runs `agy`, or `gemini` when only that is installed.
+
+## Not included
+
+cmux's command line and socket API, SSH workspaces, browser automation, pull request and port display, and themes.
+
+## Test
+
+`npm test` runs the unit tests, then drives the real app in a hidden window. It uses the clipboard and restores its text.
