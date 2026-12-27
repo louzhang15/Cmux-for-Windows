@@ -121,6 +121,14 @@ const { start, until, sleep } = require('./driver');
     await until(() => app.run(`views.get("p1").term.cols === ${cols}`), 'the terminal is back at its width beside the sidebar');
     console.log('ok the sidebar folds away and comes back');
 
+    // A pane as narrow as one of four projects on a laptop keeps every button of its title bar, and its letters shrink.
+    await app.run('views.get("p1").el.style.width = "420px"');
+    await until(() => app.run('views.get("p1").term.options.fontSize === 10'), 'smaller letters in a narrow terminal');
+    assert.equal(await app.run('(() => { const h = views.get("p1").el.querySelector("header"); const edge = h.getBoundingClientRect().right; return [...h.querySelectorAll("button")].filter((b) => b.offsetWidth && b.getBoundingClientRect().right > edge).length + " " + !!h.querySelector(".fill").offsetWidth; })()'), '0 true');
+    await app.run('layout()');
+    await until(() => app.run(`views.get("p1").term.options.fontSize === 13 && views.get("p1").term.cols === ${cols}`), 'the usual letters at full width');
+    console.log('ok a narrow pane keeps its buttons and fits more letters in a line');
+
     // Speak opens a box in the pane and listens. The phrase from the microphone is written into the box once it ends.
     await app.run('focusedView().el.querySelector("header button[title^=Say]").click()');
     assert.equal(await app.run('document.activeElement === focusedView().box.querySelector("textarea")'), true);

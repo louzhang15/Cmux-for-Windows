@@ -947,7 +947,11 @@ function terminal(v) {
     },
   });
   term.open(box);
-  v.fit.fit();
+  const fit = () => {
+    term.options.fontSize = Lib.fontSize(box.clientWidth);
+    v.fit.fit();
+  };
+  fit();
 
   term.onData((data) => {
     cmux.write(pane.id, data);
@@ -982,7 +986,7 @@ function terminal(v) {
 
   v.observer = new ResizeObserver(() => {
     clearTimeout(v.fitTimer);
-    v.fitTimer = setTimeout(() => box.clientWidth > 40 && box.clientHeight > 20 && v.fit.fit(), 80);
+    v.fitTimer = setTimeout(() => box.clientWidth > 40 && box.clientHeight > 20 && fit(), 80);
   });
   v.observer.observe(box);
 

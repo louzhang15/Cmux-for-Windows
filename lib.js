@@ -93,6 +93,10 @@ const Lib = {
     return String(text).replace(/\[[^\]]*\]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
   },
 
+  // The letter size of a terminal that is `width` pixels wide. A narrow one gets smaller letters, down to 10,
+  // so about 80 fit in a line and the agents' status rows do not wrap. A letter is 0.6 of its size wide.
+  fontSize: (width) => Math.max(10, Math.min(13, Math.floor(width / 48))),
+
   // Equal shares of the window for n projects: side by side up to three, then in rows. A short last row is stretched.
   cells(n) {
     const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));
