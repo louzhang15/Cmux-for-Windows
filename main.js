@@ -8,7 +8,7 @@ const path = require('path');
 const pty = require('node-pty');
 const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
-const { knownProjects } = require('./projects');
+const { knownProjects, projectDates } = require('./projects');
 const models = require('./models');
 const { agentModels } = require('./agentModels');
 const Lib = require('./lib');
@@ -208,6 +208,7 @@ ipcMain.handle('pick-folder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Folder for the workspace' });
   return r.filePaths[0];
 });
+ipcMain.handle('project-dates', () => projectDates({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA, appData: process.env.APPDATA }).catch(() => ({})));
 ipcMain.handle('projects', () => {
   try {
     return knownProjects({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA, appData: process.env.APPDATA });

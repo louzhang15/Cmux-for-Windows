@@ -67,3 +67,16 @@ test('ports of a pane include the processes it started', () => {
   assert.deepEqual(Lib.ports([10, 20], procs, listeners), [3000, 5173, 8080]);
   assert.deepEqual(Lib.ports([], procs, listeners), []);
 });
+
+test('projects sort by last opened, last pushed and name', () => {
+  const dates = { 'C:\\w\\beta': { used: 5, pushed: 1 }, 'C:\\w\\Alpha': { used: 1, pushed: 9 }, 'C:\\w\\gamma': { used: 0, pushed: 0 } };
+  const folders = ['C:\\w\\beta', 'C:\\w\\gamma', 'C:\\w\\Alpha'];
+  const names = (by, opened) => Lib.sortProjects(folders, by, dates, opened).map((f) => f.split('\\').pop()).join(' ');
+  assert.equal(names('opened'), 'beta Alpha gamma');
+  assert.equal(names('opened', { 'C:\\w\\gamma': 7 }), 'gamma beta Alpha', 'opening a folder in this app counts');
+  assert.equal(names('pushed'), 'Alpha beta gamma');
+  assert.equal(names('name'), 'Alpha beta gamma');
+  assert.equal(Lib.sortProjects(folders, 'pushed').join(), folders.join(), 'no dates yet: the order stays');
+  const day = 86400000;
+  assert.deepEqual([0, 9.5 * day, 8.9 * day, 7 * day, 10 * day - 90 * day, 10 * day - 800 * day].map((t) => Lib.ago(t, 10 * day)), ['', 'today', 'yesterday', '3 days ago', '3 months ago', '2 years ago']);
+});

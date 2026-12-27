@@ -1,4 +1,5 @@
 // The folders the agents have worked in, from any terminal: their desktop apps, an editor or a shell.
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { fileURLToPath } = require('url');
@@ -18,7 +19,10 @@ function start(file) {
 }
 
 // Newest Claude session first. Folders without a stored Claude session come last.
-function knownProjects({ home, localAppData, appData }) {
+const knownProjects = (where) => projectTimes(where).map(([cwd]) => cwd);
+
+// [folder, time of its newest Claude session or 0], in that order.
+function projectTimes({ home, localAppData, appData }) {
   const stored = path.join(home, '.claude', 'projects');
   const sessions = (dir) =>
     list(dir)
@@ -68,7 +72,28 @@ function knownProjects({ home, localAppData, appData }) {
   for (const dir of [...found.keys()]) {
     for (const child of list(dir)) if (fs.existsSync(path.join(child, '.git'))) add(child);
   }
-  return [...found].sort((a, b) => b[1] - a[1]).map(([cwd]) => cwd);
+  return [...found].sort((a, b) => b[1] - a[1]);
 }
 
-module.exports = { knownProjects };
+// When the newest commit that a folder's repository has on its remote was made, as ms, or 0.
+// It reads what the last push or fetch left on this computer, so it needs no network.
+// shortcut: this is the newest remote commit's date, which is the push date unless old commits were pushed late.
+const pushed = (cwd) =>
+  new Promise((resolve) => {
+    execFile('git', ['-C', cwd, 'for-each-ref', '--sort=-committerdate', '--count=1', '--format=%(committerdate:unix)', 'refs/remotes'], { windowsHide: true, timeout: 8000 }, (err, out) =>
+      resolve(err ? 0 : Number(out.trim()) * 1000 || 0));
+  });
+
+// {folder: {used, pushed}} for the project list's sort orders. Only folders with a .git are asked, eight at a time.
+async function projectDates(where) {
+  const times = projectTimes(where);
+  const dates = Object.fromEntries(times.map(([cwd, used]) => [cwd, { used, pushed: 0 }]));
+  const repos = times.map(([cwd]) => cwd).filter((cwd) => fs.existsSync(path.join(cwd, '.git')));
+  const worker = async () => {
+    for (let cwd; (cwd = repos.pop()); ) dates[cwd].pushed = await pushed(cwd);
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return dates;
+}
+
+module.exports = { knownProjects, projectDates };

@@ -62,8 +62,24 @@ function saveNow() {
 
 const folderName = (cwd) => cwd.split(/[\\/]/).filter(Boolean).pop();
 
+// When each folder was last opened in this app, for the project list's "Last opened" order.
+const stored = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const opened = stored('opened', {});
+const touch = (cwd) => {
+  opened[cwd] = Date.now();
+  localStorage.setItem('opened', JSON.stringify(opened));
+};
+let projectDates = {}; // kept between openings of the list, and read again each time
+
 function openWorkspace(cwd) {
   if (!cwd) return;
+  touch(cwd);
   const pane = newPane();
   const ws = { name: folderName(cwd), cwd, tree: pane, focus: pane.id, branch: '' };
   workspaces.push(ws);
@@ -143,24 +159,49 @@ async function addWorkspace(v) {
   const folders = await cmux.projects();
   if (!folders.length && !v) return openWorkspace(await cmux.pickFolder());
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-  const choice = (label, detail, cwd) => {
+  const choice = (label, detail, cwd, when) => {
     const open = async () => {
       box.close();
       const folder = await cwd();
+      if (folder) touch(folder);
       if (v) return folder && moveTerminal(v, folder);
       // A project that is already open is shown, so one project is one workspace.
       const ws = folder && workspaces.find((w) => same(w.cwd, folder));
       if (ws) showWorkspace(ws);
       else openWorkspace(folder);
     };
-    return el('button', { onclick: open, title: detail }, label, el('small', { textContent: detail }));
+    return el('button', { onclick: open, title: detail }, label, el('small', { textContent: detail }), when ? el('em', { textContent: when }) : '');
   };
-  box.replaceChildren(
-    searchBox(box, 'Search projects'),
-    ...folders.map((cwd) => choice(folderName(cwd) + (!v && workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd)),
-    choice('Other folder', 'Any folder on this computer', cmux.pickFolder)
-  );
+  const order = el('select', { className: 'order', title: 'Order of the projects' },
+    ...Object.entries({ opened: 'Last opened first', pushed: 'Last pushed to GitHub first', name: 'By name' }).map(([value, textContent]) => el('option', { value, textContent })));
+  order.setAttribute('aria-label', order.title);
+  order.value = stored('order', 'opened');
+  const search = searchBox(box, 'Search projects');
+  const other = choice('Other folder', 'Any folder on this computer', cmux.pickFolder);
+  const fill = () => {
+    const d = (cwd) => projectDates[cwd] || {};
+    const when = (cwd) => {
+      const last = Math.max(d(cwd).used || 0, opened[cwd] || 0);
+      return [last && `opened ${Lib.ago(last)}`, d(cwd).pushed && `pushed ${Lib.ago(d(cwd).pushed)}`].filter(Boolean).join(', ');
+    };
+    box.querySelectorAll('button').forEach((b) => b.remove());
+    box.append(
+      ...Lib.sortProjects(folders, order.value, projectDates, opened).map((cwd) => choice(folderName(cwd) + (!v && workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd, when(cwd))),
+      other);
+    search.oninput();
+  };
+  order.onchange = () => {
+    localStorage.setItem('order', JSON.stringify(order.value));
+    fill();
+  };
+  box.replaceChildren(search, order);
+  fill();
   if (!box.open) box.showModal();
+  // The push dates take a moment for many folders, so the list shows first and is put in order when they arrive.
+  cmux.projectDates().then((dates) => {
+    projectDates = dates;
+    if (box.open && box.contains(order)) fill();
+  }, () => {});
 }
 
 // Starts a pane's program again, in place. `cont` asks the agent to go on with its conversation.

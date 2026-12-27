@@ -89,6 +89,25 @@ const Lib = {
   },
 
   // Codex and Antigravity send one kind of notification for a finished turn and for a question.
+  // "3 days ago" for a time in ms. Empty for no time.
+  ago(time, now = Date.now()) {
+    if (!time) return '';
+    const days = Math.floor((now - time) / 86400000);
+    if (days < 1) return 'today';
+    if (days < 2) return 'yesterday';
+    if (days < 60) return `${days} days ago`;
+    return days < 730 ? `${Math.floor(days / 30)} months ago` : `${Math.floor(days / 365)} years ago`;
+  },
+
+  // Project folders in the chosen order. dates is {folder: {used, pushed}}, opened is {folder: time}.
+  // Folders without a date keep the order they came in, after the dated ones.
+  sortProjects(folders, by, dates = {}, opened = {}) {
+    const name = (cwd) => cwd.split(/[\\/]/).filter(Boolean).pop().toLowerCase();
+    const time = (cwd) => (by === 'pushed' ? dates[cwd]?.pushed || 0 : Math.max(dates[cwd]?.used || 0, opened[cwd] || 0));
+    if (by === 'name') return [...folders].sort((a, b) => name(a).localeCompare(name(b)));
+    return [...folders].sort((a, b) => time(b) - time(a)); // sort is stable
+  },
+
   noticeState(message) {
     return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
   },

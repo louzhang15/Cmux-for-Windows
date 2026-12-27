@@ -32,6 +32,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - While one project is zoomed in, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
 - **Help** in the sidebar explains every part of the window in one panel.
+- The project list can be ordered by last opened, by last push to GitHub, or by name, and shows both dates under each project. The push date is the newest commit the repository has on its remote, read from this computer without the network.
 - Each terminal has a folder button in its title bar. It opens the project list and moves that one terminal to the chosen project, where its agent starts fresh.
 - Each agent pane has a model list in its title bar, with the newest model marked. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
