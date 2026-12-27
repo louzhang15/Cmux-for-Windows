@@ -104,9 +104,16 @@ Codex and Antigravity can use the skills saved in Claude. Each time one of them 
 
 ## Voice
 
-**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and turns the microphone on. Say the prompt. Each phrase is written into the box about a second after you pause. Correct the words if needed, and press Enter to send them to the agent. Enter in the middle of a phrase waits for its words and sends them too. Shift+Enter starts a new line, Esc closes the box, and the round microphone button stops and starts the listening.
+**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and turns the microphone on. Say the prompt. The words appear in the box while you speak, about half a second behind your voice. At each pause the phrase is written once more with cleaner punctuation, about 1.5 seconds later. Correct the words if needed, and press Enter to send them to the agent. Enter in the middle of a phrase waits for its words and sends them too. Shift+Enter starts a new line, Esc closes the box, and the round microphone button stops and starts the listening.
 
-The words are written on your own computer by [Whisper](https://github.com/openai/whisper), through [Transformers.js](https://github.com/huggingface/transformers.js). No sound leaves the computer and no account is needed. The model, `onnx-community/whisper-small.en`, understands English only. It is downloaded once from Hugging Face into `.cmux-win\speech` in your user folder, about 240 MB. On a Ryzen 7 7735HS it writes 13 seconds of speech in 2 seconds, on the processor alone. Ten minutes after the last phrase the model leaves memory, and the next Speak loads it again in a few seconds.
+Two speech models write the words on your own computer, through [Transformers.js](https://github.com/huggingface/transformers.js). No sound leaves the computer and no account is needed. Both understand English only.
+
+| Model | Its part | Download | 5 seconds of speech on a Ryzen 7 7735HS |
+| --- | --- | --- | --- |
+| [Moonshine](https://github.com/moonshine-ai/moonshine) base, `onnx-community/moonshine-base-ONNX` | The words while you speak | 64 MB | 0.25 s |
+| [Whisper](https://github.com/openai/whisper) small, `onnx-community/whisper-small.en` | Each phrase again when it ends | 241 MB | 1.4 s |
+
+Each model is downloaded once from Hugging Face into `.cmux-win\speech` in your user folder. Each runs in a process of its own on four processor threads, so the end of one phrase does not hold up the words of the next. Ten minutes after the last phrase the models leave memory, and the next Speak loads them again in a few seconds.
 
 Only the app's own window may open the microphone. A page in a browser pane gets neither microphone nor camera. Without the `@huggingface/transformers` package the box starts Windows voice typing instead, the same as pressing the Windows key and H. Claude Code also has its own dictation: type `/voice` in a Claude pane, then hold Space.
 

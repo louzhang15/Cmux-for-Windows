@@ -1,15 +1,17 @@
-// Whisper for the Speak box, in a process of its own. It writes one phrase at a time, in the order they arrive.
+// One speech model for the Speak box, in a process of its own. It writes one phrase at a time, in the order they arrive.
 const { pipeline, env } = require('@huggingface/transformers');
 const Lib = require('./lib');
 
 const send = (message) => process.parentPort.postMessage(message);
-env.cacheDir = process.argv[2]; // the model is downloaded into this folder once, about 240 MB
+env.cacheDir = process.argv[2]; // the model is downloaded into this folder once
 
 let told = '';
-// English only. The 8-bit files are a quarter of the full size, and this laptop's processor writes six times faster than speech with them.
-const model = pipeline('automatic-speech-recognition', 'onnx-community/whisper-small.en', {
+// English only. The 8-bit files are a quarter of the full size.
+const model = pipeline('automatic-speech-recognition', process.argv[3], {
   dtype: 'q8',
   device: 'cpu',
+  // Half of an eight-core processor. Both models can then write at the same moment, and the agents keep their share.
+  session_options: { intraOpNumThreads: 4 },
   progress_callback: (p) => {
     // The largest file stands for the whole download. A model that is already here reports 100% at once, and that is no news.
     if (p.status !== 'progress' || !/decoder.*\.onnx$/.test(p.file) || p.progress >= 99.5) return;

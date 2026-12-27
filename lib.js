@@ -47,12 +47,14 @@ const Lib = {
     let length = 0;
     let voiced = 0; // seconds of it that were speech
     let before = []; // the last blocks before any speech, so the first syllable is kept
+    const joined = () => {
+      const phrase = new Float32Array(open.reduce((n, b) => n + b.length, 0));
+      open.reduce((at, b) => (phrase.set(b, at), at + b.length), 0);
+      return phrase;
+    };
     const close = () => {
-      const blocks = voiced >= 0.2 ? open : null; // shorter is a click or a cough
+      const phrase = voiced >= 0.2 ? joined() : null; // shorter is a click or a cough
       open = null;
-      if (!blocks) return null;
-      const phrase = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
-      blocks.reduce((at, b) => (phrase.set(b, at), at + b.length), 0);
       return phrase;
     };
     const cut = {
@@ -79,6 +81,8 @@ const Lib = {
         return phrase ? [phrase] : [];
       },
       flush: () => (open ? close() : null),
+      // The phrase as far as it has been said, for words that appear before it ends.
+      current: () => (open && voiced >= 0.3 ? joined() : null),
     };
     return cut;
   },

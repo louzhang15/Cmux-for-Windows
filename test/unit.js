@@ -23,11 +23,15 @@ test('the microphone is cut into phrases at the pauses', () => {
   const cut = Lib.phrases(rate);
   const feed = (loud, seconds) => Array.from({ length: Math.round((seconds * rate) / 512) }, () => cut.push(block(loud))).flat();
   assert.deepEqual(feed(0.002, 1), [], 'a quiet room is no phrase');
+  assert.equal(cut.current(), null, 'no phrase is being said in a quiet room');
   assert.deepEqual(feed(0.2, 1.5), [], 'a phrase is not cut while it is said');
+  // The phrase so far, for words that appear while it is said: 1.5 s of speech and the 0.3 s kept before it.
+  assert.ok(Math.abs(cut.current().length / rate - 1.8) < 0.1, `${cut.current().length / rate} s`);
   const [phrase, ...more] = feed(0.002, 1);
   // 1.5 s of speech, 0.3 s kept before it and the 0.7 s pause that ended it.
   assert.ok(Math.abs(phrase.length / rate - 2.5) < 0.1, `${phrase.length / rate} s`);
   assert.deepEqual(more, []);
+  assert.equal(cut.current(), null, 'the phrase has ended');
   assert.deepEqual(feed(0.2, 0.1).concat(feed(0.002, 1)), [], 'a click is not a phrase');
   feed(0.2, 1);
   assert.ok(Math.abs(cut.flush().length / rate - 1.3) < 0.1, 'stopping hands over the phrase being said');

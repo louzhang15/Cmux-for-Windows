@@ -125,8 +125,9 @@ const { start, until, sleep } = require('./driver');
     await app.run('focusedView().el.querySelector("header button[title^=Say]").click()');
     assert.equal(await app.run('document.activeElement === focusedView().box.querySelector("textarea")'), true);
     const heard = () => app.run('focusedView().box.querySelector("textarea").value');
+    await until(async () => /^hearing \d\.\d s$/.test(await heard()), 'a draft of the phrase while it is still being said');
     await until(async () => /^heard 2\.\d s$/.test(await heard()), 'the phrase from the microphone, written into the box'); // 1.5 s of tone, 0.3 s before it and the 0.7 s pause
-    assert.equal(await app.run('focusedView().box.querySelector(".mic").getAttribute("aria-pressed") + " " + focusedView().box.querySelector(".note").textContent'), 'true Listening. Your words appear after each pause.');
+    assert.equal(await app.run('focusedView().box.querySelector(".mic").getAttribute("aria-pressed") + " " + focusedView().box.querySelector(".note").textContent'), 'true Listening. Your words appear as you speak.');
     // Typed words join the spoken ones, and Enter sends both.
     await app.run('focusedView().box.querySelector("textarea").value = "echo"');
     await app.type(' spoken-words');
@@ -348,7 +349,7 @@ const { start, until, sleep } = require('./driver');
     await app.close();
 
     // The real recognizer, when its model is on this computer: a sentence said by the Windows voice comes out as its words.
-    if (!fs.existsSync(path.join(os.homedir(), '.cmux-win', 'speech', 'onnx-community', 'whisper-small.en'))) console.log('SKIPPED the real speech check: the model is not downloaded');
+    if (!['whisper-small.en', 'moonshine-base-ONNX'].every((model) => fs.existsSync(path.join(os.homedir(), '.cmux-win', 'speech', 'onnx-community', model)))) console.log('SKIPPED the real speech check: the models are not downloaded');
     else {
       const said = path.join(data, 'said.wav');
       execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${said}', (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, 'Sixteen', 'Mono'))); $b = New-Object System.Speech.Synthesis.PromptBuilder; $b.AppendBreak([TimeSpan]::FromMilliseconds(600)); $b.AppendText('Add four mounting holes to the base plate.'); $b.AppendBreak([TimeSpan]::FromMilliseconds(1500)); $s.Speak($b); $s.Dispose()`]);
@@ -359,11 +360,17 @@ const { start, until, sleep } = require('./driver');
       app = await start(quiet, process.env, true, ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${said}%noloop`]);
       await until(async () => /PS [\s\S]*>/.test(await app.screen()), 'prompt');
       await app.key('M', 10, 77);
-      const words = await until(async () => (await app.run('focusedView().box?.querySelector("textarea").value')) || '', 'the sentence written by the recognizer', 90000);
-      assert.match(words, /^Add (four|4) mounting holes to the base plate\.$/);
+      // Drafts of the sentence come first, from the fast model. The whole sentence follows.
+      const seen = new Set();
+      await until(async () => {
+        const words = await app.run('focusedView().box?.querySelector("textarea").value');
+        if (words) seen.add(words);
+        return /^Add (four|4) mounting holes to the base plate\.$/.test(words);
+      }, 'the sentence written by the recognizer', 90000);
+      assert.ok(seen.size > 1, `words appear before the sentence ends: ${[...seen].join(' / ')}`);
       assert.deepEqual(app.errors, []);
       await app.close();
-      console.log('ok the real recognizer writes a spoken sentence into the Speak box');
+      console.log(`ok the real recognizers write a spoken sentence into the Speak box, in ${seen.size} steps`);
     }
     console.log('PASS');
   } catch (err) {

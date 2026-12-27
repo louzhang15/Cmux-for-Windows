@@ -144,6 +144,7 @@ async function listen(onPhrase, onLevel) {
   };
   sound.createMediaStreamSource(stream).connect(capture);
   return {
+    current: cut.current, // the phrase being said, as far as it has got
     stop() {
       capture.port.onmessage = null;
       end();
@@ -160,6 +161,8 @@ const MIC_ERRORS = {
 
 // A box to say or type a prompt in. The app listens itself and writes each phrase into the box.
 // Without its speech engine it starts Windows voice typing, which writes into a normal text box and not into a terminal.
+const LISTENING = 'Listening. Your words appear as you speak.';
+
 function compose(v) {
   if (!v?.term) return;
   if (v.box) return v.box.querySelector('textarea').focus();
@@ -171,20 +174,53 @@ function compose(v) {
   let ear = null; // the open microphone
   let written = Promise.resolve(); // ends when every phrase heard so far is in the box
   let pending = 0;
+  let heard = 0; // phrases that have ended
+  let settled = 0; // phrases whose final words are in the box
+  const drafts = new Map(); // phrase number -> its words so far, written while it is being said
+  let shown = ''; // the drafts as they stand at the end of the box
   const box = el('div', { className: 'compose' });
   const isOpen = () => v.box === box;
+  const join = (a, b) => (a && b && !/\s$/.test(a) ? `${a} ${b}` : a + b);
+  // Puts a phrase's final words after the typed text, and the drafts of later phrases after those.
+  const show = (final = '') => {
+    // The drafts are replaced where they stand. Drafts that someone has edited stay as that person left them.
+    const typed = text.value.endsWith(shown) ? text.value.slice(0, text.value.length - shown.length) : text.value;
+    shown = [...drafts.values()].filter(Boolean).join(' ');
+    text.value = join(join(typed, final), shown);
+    text.scrollTop = text.scrollHeight;
+  };
   const hear = (phrase) => {
+    const n = ++heard;
     pending++;
+    const settle = (words) => {
+      settled = n;
+      drafts.delete(n);
+      if (isOpen()) show(words);
+    };
     written = written
       .then(() => cmux.transcribe(phrase))
       .then((words) => {
-        if (!isOpen()) return;
-        if (ear) say('Listening. Your words appear after each pause.'); // after a note about the model's download
-        if (!words) return;
-        text.value += (text.value && !/\s$/.test(text.value) ? ' ' : '') + words;
-        text.scrollTop = text.scrollHeight;
-      }, (err) => isOpen() && say(err.message.replace(/^Error invoking remote method [^:]+: (Error: )?/, '')))
+        if (isOpen() && ear) say(LISTENING); // after a note about a model's download
+        settle(words);
+      }, (err) => {
+        if (isOpen()) say(err.message.replace(/^Error invoking remote method [^:]+: (Error: )?/, ''));
+        settle(drafts.get(n) || ''); // the draft stays as the words of this phrase
+      })
       .finally(() => --pending);
+  };
+  let sketching = false;
+  let sketched = 0;
+  // Writes the phrase being said, as far as it has got. One draft at a time and at most one every 0.4 s, so they never wait in a line.
+  const sketch = async () => {
+    const sofar = !sketching && performance.now() - sketched > 400 && ear?.current();
+    if (!sofar) return;
+    [sketching, sketched] = [true, performance.now()];
+    const n = heard + 1;
+    const words = await cmux.transcribe(sofar, true).catch(() => null); // A draft that fails costs nothing: the phrase is written again when it ends.
+    sketching = false;
+    if (words == null || n <= settled || !isOpen()) return;
+    drafts.set(n, words);
+    show();
   };
   const mic = el('button', { className: 'mic', onclick: () => (ear ? rest() : wake()) }, icon('mic'));
   const press = (on) => {
@@ -197,10 +233,13 @@ function compose(v) {
     press(true);
     say('Starting the microphone');
     try {
-      const mine = await listen(hear, (level) => mic.style.setProperty('--level', level.toFixed(2)));
+      const mine = await listen(hear, (level) => {
+        mic.style.setProperty('--level', level.toFixed(2));
+        sketch();
+      });
       if (!isOpen() || mic.getAttribute('aria-pressed') !== 'true') return mine.stop(); // closed or switched off meanwhile
       ear = mine;
-      say('Listening. Your words appear after each pause.');
+      say(LISTENING);
     } catch (err) {
       press(false);
       say(MIC_ERRORS[err.name] || `The microphone did not start: ${err.message}`);

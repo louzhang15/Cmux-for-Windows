@@ -267,10 +267,10 @@ ipcMain.handle('voice', () => (process.env.CMUX_HIDDEN ? false : startDictation(
 const speechStatus = (status) => win?.webContents.send('speech:status', status);
 ipcMain.handle('speech', () => {
   const own = speech.installed() && (!process.env.CMUX_HIDDEN || app.commandLine.hasSwitch('use-fake-device-for-media-stream'));
-  if (own) speech.warm(speechStatus); // The model loads while the first words are said.
+  if (own) speech.warm(speechStatus); // The models load while the first words are said.
   return own;
 });
-ipcMain.handle('speech:transcribe', (_e, samples) => speech.transcribe(samples, speechStatus));
+ipcMain.handle('speech:transcribe', (_e, samples, draft) => speech.transcribe(samples, speechStatus, draft === true));
 ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
 // Each model as {id, name}, with preferred on the one a pane without a choice starts on.
 ipcMain.handle('agent-models', async (_e, agent) => {

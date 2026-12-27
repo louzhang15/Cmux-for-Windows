@@ -19,20 +19,29 @@ function installed() {
   }
 }
 
-let child = null;
+// Two models, each in a process of its own, so a phrase being finished never holds up the words of the next one.
+const MODELS = {
+  // Writes a phrase while it is still being said. Five seconds of speech take it a quarter of a second, and its punctuation is rough.
+  draft: 'onnx-community/moonshine-base-ONNX',
+  // Writes the phrase once more when it has ended. It takes five times as long, and its text is cleaner.
+  final: 'onnx-community/whisper-small.en',
+};
+
+const children = {}; // 'draft' or 'final' -> its process
 let asked = 0;
 let idle;
-const waiting = new Map(); // phrase number -> {resolve, reject}
+const waiting = new Map(); // request number -> {child, resolve, reject}
 
-// The recognizer holds the model in memory, so it is stopped after ten minutes without a phrase.
+// The recognizers hold their models in memory, so they are stopped after ten minutes without a phrase.
 function rest() {
   clearTimeout(idle);
   idle = setTimeout(() => waiting.size || stop(), 10 * 60 * 1000);
 }
 
-function start(onStatus) {
+function start(kind, onStatus) {
   rest();
-  child = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [modelDir()], { serviceName: 'cmux speech' });
+  const child = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [modelDir(), MODELS[kind]], { serviceName: `cmux speech ${kind}` });
+  children[kind] = child;
   child.on('message', (m) => {
     if (m.status) return onStatus(m.status);
     const phrase = waiting.get(m.id);
@@ -42,25 +51,31 @@ function start(onStatus) {
     rest();
   });
   child.on('exit', () => {
-    child = null;
-    for (const phrase of waiting.values()) phrase.reject(new Error('The speech engine stopped. Press the microphone to try again.'));
-    waiting.clear();
+    if (children[kind] === child) delete children[kind];
+    for (const [id, phrase] of waiting) {
+      if (phrase.child !== child) continue;
+      waiting.delete(id);
+      phrase.reject(new Error('The speech engine stopped. Press the microphone to try again.'));
+    }
   });
 }
 
 // Text for up to 40 seconds of sound, given as samples between -1 and 1 at 16 kHz.
-function transcribe(samples, onStatus = () => {}) {
+// A draft is a phrase that is still being said: it goes to the fast model.
+function transcribe(samples, onStatus = () => {}, draft = false) {
   if (!(samples instanceof Float32Array) || !samples.length || samples.length > RATE * 40) return Promise.reject(new Error('Not a phrase of sound'));
-  if (fake()) return Promise.resolve(`heard ${(samples.length / RATE).toFixed(1)} s`);
-  if (!child) start(onStatus);
+  if (fake()) return Promise.resolve(`${draft ? 'hearing' : 'heard'} ${(samples.length / RATE).toFixed(1)} s`);
+  const kind = draft ? 'draft' : 'final';
+  if (!children[kind]) start(kind, onStatus);
+  const child = children[kind];
   return new Promise((resolve, reject) => {
-    waiting.set(++asked, { resolve, reject });
+    waiting.set(++asked, { child, resolve, reject });
     child.postMessage({ id: asked, samples });
   });
 }
 
-// Loads the model before the first phrase is said, so that phrase does not wait for it.
-const warm = (onStatus = () => {}) => fake() || child || start(onStatus);
-const stop = () => child?.kill();
+// Loads the models before the first phrase is said, so that phrase does not wait for them.
+const warm = (onStatus = () => {}) => fake() || Object.keys(MODELS).forEach((kind) => children[kind] || start(kind, onStatus));
+const stop = () => Object.values(children).forEach((child) => child.kill());
 
 module.exports = { installed, transcribe, warm, stop, modelDir, RATE };
