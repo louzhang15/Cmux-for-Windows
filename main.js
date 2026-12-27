@@ -302,5 +302,5 @@ else {
     .whenReady()
     .then(startHookServer)
     .then(createWindow)
-    .then(() => process.env.CMUX_HIDDEN || addToStartMenu()); // The tests leave the Start menu alone.
+    .then(addToStartMenu);
 }

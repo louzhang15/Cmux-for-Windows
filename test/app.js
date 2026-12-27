@@ -38,7 +38,9 @@ const { start, until, sleep } = require('./driver');
   fs.mkdirSync(saved, { recursive: true });
   fs.writeFileSync(path.join(saved, 'SKILL.md'), 'x');
   const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}`, USERPROFILE: home, LOCALAPPDATA: path.join(data, 'local'), APPDATA: path.join(data, 'roaming') };
-  fs.mkdirSync(env.APPDATA);
+  // The app adds itself to the Start menu of this stand-in profile.
+  const startMenu = path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  fs.mkdirSync(startMenu, { recursive: true });
   let app = await start(data, env);
   const has = (text) => until(async () => (await app.screen()).includes(text), text);
   const line = async (text) => { await app.type(text); await app.run('cmux.write(active.focus, "\\r")'); };
@@ -46,6 +48,15 @@ const { start, until, sleep } = require('./driver');
     await has('my project>');
     await until(() => app.run('document.querySelector(".ws .meta")?.textContent === "feature-x"'), 'git branch');
     console.log('ok shell opens in the workspace folder, branch shown');
+
+    const link = path.join(startMenu, 'cmux for Windows.lnk');
+    const read = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${link}'); $s.TargetPath + '|' + $s.Arguments + '|' + $s.IconLocation`;
+    const [target, args, icon] = execFileSync('powershell', ['-NoProfile', '-Command', read], { encoding: 'utf8' }).trim().split('|');
+    const root = path.join(__dirname, '..');
+    assert.equal(target.toLowerCase(), require('electron').toLowerCase());
+    assert.equal(args, `"${root}"`);
+    assert.equal(icon, `${path.join(root, 'icon.ico')},0`);
+    console.log('ok the Start menu entry starts this app, with its icon');
 
     await line('echo ("a" + "b" * 3)');
     await has('abbb');
