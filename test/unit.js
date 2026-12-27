@@ -17,6 +17,21 @@ test('split, find neighbours and remove', () => {
   assert.equal(Lib.remove(leaf('a'), 'a'), null);
 });
 
+test('open projects share the window, and the arrow keys cross from one project to the next', () => {
+  assert.deepEqual(Lib.cells(0), []);
+  assert.deepEqual(Lib.cells(1), [{ x: 0, y: 0, w: 1, h: 1 }]);
+  assert.deepEqual(Lib.cells(2).map((c) => `${c.x} ${c.w} ${c.h}`), ['0 0.5 1', '0.5 0.5 1']);
+  // Five projects: three in the first row, and the last two share the whole second row.
+  assert.deepEqual(Lib.cells(5).map((c) => [c.x, c.y, c.w, c.h].map((n) => +n.toFixed(3)).join(' ')), ['0 0 0.333 0.5', '0.333 0 0.333 0.5', '0.667 0 0.333 0.5', '0 0.5 0.5 0.5', '0.5 0.5 0.5 0.5']);
+  const [left, right] = Lib.cells(2);
+  const placed = { panes: [], bars: [] };
+  Lib.rects(Lib.split(leaf('a'), 'a', 'col', leaf('b')), left, placed);
+  Lib.rects(leaf('c'), right, placed);
+  assert.equal(Lib.neighbour(null, 'b', 'ArrowRight', placed.panes), 'c');
+  assert.equal(Lib.neighbour(null, 'c', 'ArrowLeft', placed.panes), 'a');
+  assert.equal(Lib.neighbour(null, 'gone', 'ArrowLeft', placed.panes), undefined);
+});
+
 test('Claude events map to a status', () => {
   const s = (ev, current) => Lib.claudeStatus(ev, current);
   assert.equal(s({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }).state, 'working');

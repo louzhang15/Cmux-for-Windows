@@ -10,7 +10,16 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 document.body.append(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x161b22);
+// Lighter behind the model than at the edges, so a part in a dark color still stands out.
+const backdrop = Object.assign(document.createElement('canvas'), { width: 512, height: 512 });
+const paint = backdrop.getContext('2d');
+const glow = paint.createRadialGradient(256, 256, 0, 256, 256, 360);
+glow.addColorStop(0, '#56657a');
+glow.addColorStop(1, '#161b22');
+paint.fillStyle = glow;
+paint.fillRect(0, 0, 512, 512);
+scene.background = new THREE.CanvasTexture(backdrop);
+scene.background.colorSpace = THREE.SRGBColorSpace;
 const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
 const light = new THREE.DirectionalLight(0xffffff, 2.2);
 camera.add(light); // The light follows the view, so no side of the part is black.

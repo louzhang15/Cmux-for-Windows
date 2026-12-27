@@ -37,9 +37,20 @@ const Lib = {
     return out;
   },
 
-  neighbour(tree, id, key) {
-    const { panes } = Lib.rects(tree);
+  // Equal shares of the window for n projects: side by side up to three, then in rows. A short last row is stretched.
+  cells(n) {
+    const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));
+    const rows = Math.ceil(n / cols);
+    return Array.from({ length: n }, (_, i) => {
+      const row = Math.floor(i / cols);
+      const inRow = row < rows - 1 ? cols : n - cols * (rows - 1);
+      return { x: (i % cols) / inRow, y: row / rows, w: 1 / inRow, h: 1 / rows };
+    });
+  },
+
+  neighbour(tree, id, key, panes = Lib.rects(tree).panes) {
     const from = panes.find((p) => p.id === id);
+    if (!from) return undefined;
     const e = 1e-6;
     const overlapsY = (p) => p.y < from.y + from.h - e && p.y + p.h > from.y + e;
     const overlapsX = (p) => p.x < from.x + from.w - e && p.x + p.w > from.x + e;

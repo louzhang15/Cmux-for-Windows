@@ -9,7 +9,10 @@
   </head>
   <body>
     <nav id="sidebar" aria-label="Workspaces">
-      <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
+      <div class="top">
+        <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
+        <button id="hide-sidebar" title="Hide the sidebar (Ctrl+Shift+B)" aria-label="Hide the sidebar (Ctrl+Shift+B)" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14" /></svg></button>
+      </div>
       <ul id="workspaces"></ul>
       <h2 id="recent-label" hidden>Recent projects</h2>
       <ul id="recent" aria-labelledby="recent-label"></ul>
@@ -29,11 +32,12 @@
       <h2>How this app works</h2>
       <ul>
         <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. The list under the search box orders them by last opened, last pushed to GitHub, or name. Each open project is one line in the list below it. Under those come your GitHub projects by name, the most recently opened or pushed first. One click opens one and asks which agent to run. The folder button in a terminal's title bar moves that one terminal to another project.</li>
-        <li><b>Agents.</b> A pane runs the real Claude, Codex or Antigravity (Gemini), signed in to your own account. The two split buttons in a pane's title bar add a pane beside it or below it, so several agents work at once.</li>
+        <li><b>Agents.</b> A pane runs the real Claude, Codex or Antigravity (Gemini), signed in to your own account. Every open project has its own share of the window, side by side, so you work on several at once. The corners button in a title bar fills the window with one project, and a second click brings the others back. The two split buttons add a pane inside a project.</li>
+        <li><b>Sidebar.</b> The button at its top right folds it away to a narrow strip and brings it back. Ctrl+Shift+B does the same.</li>
         <li><b>All terminals.</b> Shows every running terminal of every project at once, with what each agent is doing. Click one to zoom in. The other projects stay in a strip on the right.</li>
         <li><b>Waiting agents.</b> A pane turns blue when its agent finishes or needs an answer. <b>Next waiting agent</b> jumps to it.</li>
-        <li><b>Model.</b> The list in an agent's title bar switches its model, and marks the newest one. No command to type.</li>
-        <li><b>3D model.</b> A project with CAD files shows its newest model beside the agent. Drag to turn it.</li>
+        <li><b>Model.</b> Claude starts on Opus 5.6, Codex on GPT-6.3-Astra and Gemini on Neon at its highest level. The list in an agent's title bar switches the model, and marks the newest one. No command to type.</li>
+        <li><b>3D model.</b> The 3D button in a terminal's title bar opens the project's newest CAD model next to it, and a second click closes it. Drag to turn it.</li>
         <li><b>Skills.</b> Every skill saved in Claude also works in Codex and Antigravity, in every project. <b>Skills</b> lists them with what each does. Click one to use it.</li>
         <li><b>Speak.</b> Opens a box in the pane and starts Windows voice typing. Say your prompt, check the words, press Enter.</li>
         <li><b>Full access.</b> Lets agents act without asking you first. It is off until you turn it on.</li>

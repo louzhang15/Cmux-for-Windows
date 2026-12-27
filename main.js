@@ -10,7 +10,7 @@ const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
 const { knownProjects, projectDates } = require('./projects');
 const models = require('./models');
-const { agentModels } = require('./agentModels');
+const { agentModels, defaultModel } = require('./agentModels');
 const Lib = require('./lib');
 const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
@@ -263,10 +263,18 @@ ipcMain.handle('skills', () => listSkills({ home: os.homedir(), localAppData: pr
 // A hidden test window must not open voice typing over whatever the user is doing.
 ipcMain.handle('voice', () => (process.env.CMUX_HIDDEN ? false : startDictation().then(() => true)));
 ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
-ipcMain.handle('agent-models', (_e, agent) => agentModels(agent, os.homedir()));
+// Each model as {id, name}, with preferred on the one a pane without a choice starts on.
+ipcMain.handle('agent-models', async (_e, agent) => {
+  const list = await agentModels(agent, os.homedir());
+  const usual = defaultModel(agent, list);
+  return list.map((m) => ({ ...m, preferred: m === usual }));
+});
+// Antigravity's list comes from its own program, so a pane waits at most 6 seconds for it and then starts on Antigravity's own default.
+const usualModel = async (agent) =>
+  defaultModel(agent, await Promise.race([agentModels(agent, os.homedir()), new Promise((r) => setTimeout(r, 6000, []))]))?.id;
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));
 ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
-ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts));
+ipcMain.handle('pty:spawn', async (_e, opts) => spawnPane({ ...opts, model: opts.model || (opts.agent ? await usualModel(opts.agent) : undefined) }));
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.pty.write(data));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.get(id)?.pty.resize(cols, rows));
 ipcMain.on('pty:kill', (_e, id) => killPane(id));

@@ -3,12 +3,19 @@ const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// Claude Code's own aliases. Each one follows the newest model of its name.
-// Fable is the newest family, so the picker marks it. The other names say that they follow their own latest version.
-const CLAUDE = ['fable', 'opus', 'sonnet', 'haiku'].map((id, i) => {
-  const name = id[0].toUpperCase() + id.slice(1);
-  return { id, name: i ? `${name} (latest ${name})` : name };
-});
+// Claude Code's own aliases follow the newest model of their name. Fable is the newest family, so the picker marks it.
+// Opus is named by its version, because that exact model is the one the user starts on.
+const CLAUDE = [
+  { id: 'fable', name: 'Fable' },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6' },
+  { id: 'sonnet', name: 'Sonnet (latest Sonnet)' },
+  { id: 'haiku', name: 'Haiku (latest Haiku)' },
+];
+
+// The model each agent starts on when its pane names none. The user chose these on 2026-12-27.
+const PREFERRED = { claude: 'claude-opus-5-6', codex: 'gpt-6.3-astra', gemini: 'gemini-4-neon-xhigh' };
+// That model while the agent still offers it. Otherwise the agent's newest one, which every list names first.
+const defaultModel = (agent, models) => models.find((m) => m.id === PREFERRED[agent]) || models[0] || null;
 
 // Codex keeps the list its server sent in this file.
 function codexModels(home) {
@@ -51,4 +58,4 @@ function agentModels(agent, home) {
   return [];
 }
 
-module.exports = { agentModels, codexModels, parseAgy };
+module.exports = { agentModels, codexModels, parseAgy, defaultModel };

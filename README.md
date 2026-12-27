@@ -27,15 +27,19 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - Each workspace is one project folder. The sidebar shows its git branch, agent status and latest message.
 - The sidebar lists the TCP ports that a workspace's panes listen on, such as a dev server's 5173. The list updates every 15 seconds.
 - The sidebar links the pull request of the workspace's branch, with its state. This needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
-- Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
+- Every open project has its own share of the window, side by side, so several projects are worked on at once. The corners button in a pane's title bar (Ctrl+Shift+F, or a double click on the title bar) fills the window with one project, and brings the others back.
+- Inside a project, panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
+- The **3D** button in a terminal's title bar opens the project's newest CAD model next to that terminal, and closes it again. No model pane opens on its own.
+- The sidebar folds away to a narrow strip of icons with the button at its top right, or Ctrl+Shift+B.
 - **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
-- While one project is zoomed in, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
+- While one project fills the window, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
 - **Help** in the sidebar explains every part of the window in one panel.
 - With the GitHub CLI (`gh`) signed in, the sidebar lists your own GitHub repositories under their GitHub names, each matched to its folder by the folder's `origin` address, with GitHub's push dates. A repository with several copies on disk uses the copy that sits with the most other repositories. Without `gh` or the network, it lists the folders the agents have worked in.
 - The sidebar lists the open projects, and under them the recent ones by name, last opened first. One click opens a recent project on the choice of agent.
 - The project list can be ordered by last opened, by last push to GitHub, or by name, and shows both dates under each project. The push date is the newest commit the repository has on its remote, read from this computer without the network.
 - Each terminal has a folder button in its title bar. It opens the project list and moves that one terminal to the chosen project, where its agent starts fresh.
+- An agent starts on a set model with nothing to choose: Claude on Opus 5.6, Codex on GPT-6.3-Astra, Gemini on Neon (XHigh). When an agent no longer offers that model, it starts on its newest one. The names are in `agentModels.js`.
 - Each agent pane has a model list in its title bar, with the newest model marked. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
