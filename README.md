@@ -15,7 +15,9 @@ npm start
 
 The first start adds **cmux for Windows** to the Start menu. To keep it on the taskbar, open Start, type `cmux`, right-click the result and choose **Pin to taskbar**. After that, one click on the taskbar starts it.
 
-The project dropdown is at the top left and shows the name of the open project. It opens by itself when no project is open. Type in its search box to narrow the list, and pick a project to open it or to go back to it. The list shows every folder that Claude Code, Codex or the Antigravity app has worked in, with the newest Claude session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
+The project dropdown is at the top left and shows the name of the open project. It opens by itself when no project is open. Type in its search box to narrow the list, and pick a project to open it or to go back to it. The list shows every folder that Claude Code, Codex or Antigravity has worked in, from their apps or a terminal, with the newest session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
+
+**New project** in the sidebar starts a project from nothing. Type a name and press Enter. The app makes the folder, runs `git init` in it, and opens it on the choice of agent. The folder goes where most of your projects already are, and the box shows its full path before you create it. **Other place** picks another location, which the app remembers. A name that already exists there is refused, so no existing folder is changed.
 
 **Claude: earlier session**, **Codex: earlier session** and **Gemini: earlier session** start the agent on its own list of past sessions, including the ones started in its desktop app, an editor or another terminal. Antigravity shows its desktop app's conversations on the **Other** tab of that list.
 If an agent is not installed, the pane shows the install command and asks before it runs it.
@@ -30,12 +32,15 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - Every open project has its own share of the window, side by side, so several projects are worked on at once. The corners button in a pane's title bar (Ctrl+Shift+F, or a double click on the title bar) fills the window with one project, and brings the others back.
 - Inside a project, panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
 - The **3D** button in a terminal's title bar opens the project's newest CAD model next to that terminal, and closes it again. No model pane opens on its own.
+- The small arrow left of an open project unfolds its running agents and terminals, each with its state and latest message. A click goes to that terminal. The app remembers which projects are unfolded.
 - The sidebar folds away to a narrow strip of icons with the button at its top right, or Ctrl+Shift+B.
 - **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
 - While one project fills the window, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
+- **Usage** in the sidebar shows how much of your Claude, Codex and Gemini plans is used up, as three circles. A click opens the session and the week of each, with what is left and when it starts again. The app asks each agent's own program (`claude -p /usage`, `codex app-server`, `agy usage`) at the start, every five minutes and when the panel opens. Asking uses none of the plan.
 - **Help** in the sidebar explains every part of the window in one panel.
-- With the GitHub CLI (`gh`) signed in, the sidebar lists your own GitHub repositories under their GitHub names, each matched to its folder by the folder's `origin` address, with GitHub's push dates. A repository with several copies on disk uses the copy that sits with the most other repositories. Without `gh` or the network, it lists the folders the agents have worked in.
+- With the GitHub CLI (`gh`) signed in, the sidebar lists your own GitHub repositories under their GitHub names, each matched to its folder by the folder's `origin` address, with GitHub's push dates. A repository with several copies on disk uses the copy that sits with the most other repositories. Folders used in the last 14 days are listed too, also when they are not on GitHub. Without `gh` or the network, it lists the folders the agents have worked in.
+- A project made in Claude, Codex or Antigravity appears in the sidebar by itself, at once when you come back to this window, or within a minute while you stay in it. The app reads those programs' own records and never writes to them. It does not pull from GitHub.
 - The sidebar lists the open projects, and under them the recent ones by name, last opened first. One click opens a recent project on the choice of agent.
 - The project list can be ordered by last opened, by last push to GitHub, or by name, and shows both dates under each project. The push date is the newest commit the repository has on its remote, read from this computer without the network.
 - Each terminal has a folder button in its title bar. It opens the project list and moves that one terminal to the chosen project, where its agent starts fresh.
@@ -104,7 +109,7 @@ Codex and Antigravity can use the skills saved in Claude. Each time one of them 
 
 ## Voice
 
-**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and turns the microphone on. Say the prompt. The words appear in the box while you speak, about half a second behind your voice. At each pause the phrase is written once more with cleaner punctuation, about 1.5 seconds later. Correct the words if needed, and press Enter to send them to the agent. Enter in the middle of a phrase waits for its words and sends them too. Shift+Enter starts a new line, Esc closes the box, and the round microphone button stops and starts the listening.
+**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and turns the microphone on. Say the prompt. The words appear in the box while you speak, about a second behind your voice. At each pause the phrase is written once more with cleaner punctuation, about 1.5 seconds later. Correct the words if needed, and press Enter to send them to the agent. Enter in the middle of a phrase waits for its words and sends them too. Shift+Enter starts a new line, Esc closes the box, and the round microphone button stops and starts the listening.
 
 Two speech models write the words on your own computer, through [Transformers.js](https://github.com/huggingface/transformers.js). No sound leaves the computer and no account is needed. Both understand English only.
 
@@ -113,7 +118,7 @@ Two speech models write the words on your own computer, through [Transformers.js
 | [Moonshine](https://github.com/moonshine-ai/moonshine) base, `onnx-community/moonshine-base-ONNX` | The words while you speak | 64 MB | 0.25 s |
 | [Whisper](https://github.com/openai/whisper) small, `onnx-community/whisper-small.en` | Each phrase again when it ends | 241 MB | 1.4 s |
 
-Each model is downloaded once from Hugging Face into `.cmux-win\speech` in your user folder. Each runs in a process of its own on four processor threads, so the end of one phrase does not hold up the words of the next. Ten minutes after the last phrase the models leave memory, and the next Speak loads them again in a few seconds.
+Each model is downloaded once from Hugging Face into `.cmux-win\speech` in your user folder. Each runs in a process of its own, Moonshine on two processor threads and Whisper on four, so the end of one phrase does not hold up the words of the next. Ten minutes after the last phrase the models leave memory, and the next Speak loads them again in a few seconds.
 
 Only the app's own window may open the microphone. A page in a browser pane gets neither microphone nor camera. Without the `@huggingface/transformers` package the box starts Windows voice typing instead, the same as pressing the Windows key and H. Claude Code also has its own dictation: type `/voice` in a Claude pane, then hold Space.
 

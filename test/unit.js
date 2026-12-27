@@ -124,6 +124,12 @@ test('projects sort by last opened, last pushed and name', () => {
   assert.deepEqual([0, 9.5 * day, 8.9 * day, 7 * day, 10 * day - 90 * day, 10 * day - 800 * day].map((t) => Lib.ago(t, 10 * day)), ['', 'today', 'yesterday', '3 days ago', '3 months ago', '2 years ago']);
 });
 
+test('a new project goes where most projects are', () => {
+  assert.equal(Lib.usualParent(['C:\\one', 'D:\\apps\\a', 'D:\\apps\\b']), 'D:\\apps\\');
+  assert.equal(Lib.usualParent(['C:\\one']), 'C:\\');
+  assert.equal(Lib.usualParent([]), undefined);
+});
+
 test('a narrow terminal gets smaller letters', () => {
   assert.deepEqual([300, 480, 530, 580, 624, 1400].map(Lib.fontSize), [10, 10, 11, 12, 13, 13]);
 });

@@ -182,6 +182,13 @@ const Lib = {
     return [...folders].sort((a, b) => time(b) - time(a) || (dates[b]?.pushed || 0) - (dates[a]?.pushed || 0)); // sort is stable
   },
 
+  // The folder that holds the most of the given projects, with a "\\" at its end. A new project goes there.
+  usualParent(folders) {
+    const parents = folders.map((cwd) => cwd.slice(0, cwd.lastIndexOf('\\') + 1));
+    const count = (parent) => parents.filter((p) => p === parent).length;
+    return [...parents].sort((a, b) => count(b) - count(a))[0];
+  },
+
   noticeState(message) {
     return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
   },

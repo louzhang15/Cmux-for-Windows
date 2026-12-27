@@ -10,8 +10,8 @@ let told = '';
 const model = pipeline('automatic-speech-recognition', process.argv[3], {
   dtype: 'q8',
   device: 'cpu',
-  // Half of an eight-core processor. Both models can then write at the same moment, and the agents keep their share.
-  session_options: { intraOpNumThreads: 4 },
+  // The drafts are written again every second and gain nothing from more than two threads. The final words come about a second sooner with four.
+  session_options: { intraOpNumThreads: /moonshine/.test(process.argv[3]) ? 2 : 4 },
   progress_callback: (p) => {
     // The largest file stands for the whole download. A model that is already here reports 100% at once, and that is no news.
     if (p.status !== 'progress' || !/decoder.*\.onnx$/.test(p.file) || p.progress >= 99.5) return;

@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { knownProjects, matchRepos } = require('../projects');
+const { createProject, knownProjects, matchRepos } = require('../projects');
 
 test('the folders the agents have worked in are listed, newest Claude session first', (t) => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-projects-')));
@@ -51,6 +51,53 @@ test('the folders the agents have worked in are listed, newest Claude session fi
   // A broken record of one tool leaves the other tools' folders.
   fs.writeFileSync(path.join(where.appData, 'Antigravity', 'User', 'globalStorage', 'storage.json'), '{');
   assert.deepEqual(knownProjects(where), [moved, unlisted, newer, older, never, trusted, quoted, repo]);
+});
+
+test('projects recorded by the Codex and Antigravity apps are listed, newest session of any agent first', (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-records-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = (...parts) => {
+    const dir = path.join(root, ...parts);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const database = (file, ...statements) => {
+    const db = new DatabaseSync(file);
+    statements.forEach((sql) => db.exec(sql));
+    db.close();
+  };
+  const [thread, empty, gemini, cli, old] = ['codex thread', 'codex project', 'gemini app', 'gemini cli', 'old version'].map((name) => folder('work', name));
+  const copy = folder('home', '.codex', 'worktrees', 'copy');
+  const threads = 'CREATE TABLE threads (cwd TEXT, updated_at INTEGER)';
+  database(path.join(root, 'home', '.codex', 'state_9.sqlite'), threads, `INSERT INTO threads VALUES ('${old}', 9000)`);
+  database(path.join(root, 'home', '.codex', 'state_10.sqlite'), threads,
+    `INSERT INTO threads VALUES ('\\\\?\\${thread}', 100), ('\\\\?\\${thread}', 4000), ('${copy}', 5000)`,
+    'CREATE TABLE projects (id TEXT, created_at_ms INTEGER)', 'CREATE TABLE project_roots (project_id TEXT, path TEXT)',
+    "INSERT INTO projects VALUES ('p', 3000000)", `INSERT INTO project_roots VALUES ('p', '${empty}')`);
+  // Antigravity writes the colon of the drive as %3A, and a conversation without a folder has no address.
+  const address = (cwd) => JSON.stringify([pathToFileURL(cwd).href.replace(/^file:\/\/\/(\w):/, 'file:///$1%3A')]);
+  const summaries = 'CREATE TABLE conversation_summaries (workspace_uris TEXT, last_modified_time TEXT)';
+  database(path.join(folder('home', '.gemini', 'antigravity'), 'conversation_summaries.db'), summaries,
+    `INSERT INTO conversation_summaries VALUES ('', '1970-01-01 02:00:00+00:00'), ('${address(gemini)}', '1970-01-01 01:23:20.1234567+00:00')`);
+  database(path.join(folder('home', '.gemini', 'antigravity-cli'), 'conversation_summaries.db'), summaries,
+    `INSERT INTO conversation_summaries VALUES ('${address(cli)}', '1970-01-01 00:33:20+00:00')`);
+  const where = { home: path.join(root, 'home'), localAppData: path.join(root, 'local'), appData: path.join(root, 'roaming') };
+  assert.deepEqual(knownProjects(where), [gemini, thread, empty, cli]);
+});
+
+test('a new project gets its own folder, and an existing one is left alone', async (t) => {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-new-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cwd = await createProject(root, 'Robot Arm v1.2');
+  assert.equal(cwd, path.join(root, 'Robot Arm v1.2'));
+  assert.ok(fs.existsSync(path.join(cwd, '.git')));
+  fs.writeFileSync(path.join(cwd, 'notes.txt'), 'mine');
+  await assert.rejects(createProject(root, 'robot arm V1.2'), /already exists/);
+  assert.equal(fs.readFileSync(path.join(cwd, 'notes.txt'), 'utf8'), 'mine');
+  for (const name of ['', '..', '../out', 'a\\b', 'C:x', 'what?', 'end.', 'NUL', 'com1.txt']) await assert.rejects(createProject(root, name), /does not allow/, name);
+  await assert.rejects(createProject(path.join(root, 'gone'), 'x'), /is gone/);
+  assert.deepEqual(fs.readdirSync(root), ['Robot Arm v1.2']);
 });
 
 test('each GitHub repository gets one folder, the copy that sits with the other projects', () => {

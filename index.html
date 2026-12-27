@@ -13,11 +13,13 @@
         <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
         <button id="hide-sidebar" title="Hide the sidebar (Ctrl+Shift+B)" aria-label="Hide the sidebar (Ctrl+Shift+B)" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14" /></svg></button>
       </div>
+      <button id="new-project-button" title="Make a folder for a new project and open it" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New project</button>
       <ul id="workspaces"></ul>
       <h2 id="recent-label" hidden>Recent projects</h2>
       <ul id="recent" aria-labelledby="recent-label"></ul>
       <button id="overview" title="Every terminal at once (Ctrl+Shift+A)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z" /></svg>All terminals</button>
       <button id="next-unread" title="Go to the next agent that finished or needs an answer (Ctrl+Shift+U)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" /></svg>Next waiting agent</button>
+      <button id="usage-button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a9 9 0 1 1 14 0M12 13l4-4" /></svg>Usage<span class="rings"></span></button>
       <div class="pair">
         <button id="skills-button" title="The skills that all three agents share" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" /></svg>Skills</button>
         <button id="help-button" title="How this app works" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01" /></svg>Help</button>
@@ -27,15 +29,20 @@
     <main id="stage"></main>
     <aside id="strip" aria-label="Other terminals" hidden></aside>
     <dialog id="projects" aria-label="Open a project" closedby="any"></dialog>
+    <dialog id="new-project" aria-label="New project" closedby="any"></dialog>
     <dialog id="skills" aria-label="Skills" closedby="any"></dialog>
+    <dialog id="usage" aria-label="Usage of each plan" closedby="any"></dialog>
     <dialog id="help" aria-label="How this app works" closedby="any">
       <h2>How this app works</h2>
       <ul>
-        <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. The list under the search box orders them by last opened, last pushed to GitHub, or name. Each open project is one line in the list below it. Under those come your GitHub projects by name, the most recently opened or pushed first. One click opens one and asks which agent to run. The folder button in a terminal's title bar moves that one terminal to another project.</li>
+        <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. The list under the search box orders them by last opened, last pushed to GitHub, or name. Each open project is one line in the list below it. Under those come your GitHub projects and the folders you used in the last 14 days, the most recent first. A project you make in Claude, Codex or Antigravity appears there by itself, at once when you come back to this window. One click opens one and asks which agent to run. The folder button in a terminal's title bar moves that one terminal to another project.</li>
+        <li><b>New project.</b> Type a name and press Enter. The app makes the folder next to your other projects, starts a git repository in it and opens it. <b>Other place</b> picks where new projects go from then on.</li>
         <li><b>Agents.</b> A pane runs the real Claude, Codex or Antigravity (Gemini), signed in to your own account. Every open project has its own share of the window, side by side, so you work on several at once. The corners button in a title bar fills the window with one project, and a second click brings the others back. The two split buttons add a pane inside a project.</li>
+        <li><b>What is running.</b> The small arrow left of an open project lists its running agents and terminals, with what each is doing. Click one to go to it.</li>
         <li><b>Sidebar.</b> The button at its top right folds it away to a narrow strip and brings it back. Ctrl+Shift+B does the same.</li>
         <li><b>All terminals.</b> Shows every running terminal of every project at once, with what each agent is doing. Click one to zoom in. The other projects stay in a strip on the right.</li>
         <li><b>Waiting agents.</b> A pane turns blue when its agent finishes or needs an answer. <b>Next waiting agent</b> jumps to it.</li>
+        <li><b>Usage.</b> The three circles show how much of your Claude, Codex and Gemini plans is used up, from left to right. A circle shows the fuller of the session and the week. Click for both, with what is left and when each starts again.</li>
         <li><b>Model.</b> Claude starts on Opus 5.6, Codex on GPT-6.3-Astra and Gemini on Neon at its highest level. The list in an agent's title bar switches the model, and marks the newest one. No command to type.</li>
         <li><b>3D model.</b> The 3D button in a terminal's title bar opens the project's newest CAD model next to it, and a second click closes it. Drag to turn it.</li>
         <li><b>Skills.</b> Every skill saved in Claude also works in Codex and Antigravity, in every project. <b>Skills</b> lists them with what each does. Click one to use it.</li>

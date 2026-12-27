@@ -9,9 +9,10 @@ const pty = require('node-pty');
 const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
 const speech = require('./speech');
-const { knownProjects, projectDates } = require('./projects');
+const { createProject, knownProjects, projectDates } = require('./projects');
 const models = require('./models');
 const { agentModels, defaultModel } = require('./agentModels');
+const { usage } = require('./usage');
 const Lib = require('./lib');
 const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
@@ -205,10 +206,11 @@ ipcMain.on('save', (_e, state) => {
   fs.writeFileSync(stateFile() + '.tmp', JSON.stringify(state, null, 2));
   fs.renameSync(stateFile() + '.tmp', stateFile());
 });
-ipcMain.handle('pick-folder', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Folder for the workspace' });
+ipcMain.handle('pick-folder', async (_e, title = 'Folder for the workspace') => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title });
   return r.filePaths[0];
 });
+ipcMain.handle('create-project', (_e, parent, name) => createProject(parent, name));
 ipcMain.handle('project-dates', () => projectDates({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA, appData: process.env.APPDATA }).catch(() => ({})));
 ipcMain.handle('projects', () => {
   try {
@@ -224,22 +226,22 @@ ipcMain.handle('branch', (_e, cwd) =>
     );
   })
 );
-// One PowerShell run lists every process with its parent and every listening TCP port.
-const PORT_SCAN =
-  "Get-CimInstance Win32_Process | ForEach-Object { 'p ' + $_.ProcessId + ' ' + $_.ParentProcessId }; " +
-  "Get-NetTCPConnection -State Listen | ForEach-Object { 'l ' + $_.LocalPort + ' ' + $_.OwningProcess }";
+// netstat is cheap, so PowerShell lists the processes only when a program began or stopped listening.
+const PROCESS_SCAN = "Get-CimInstance Win32_Process | ForEach-Object { '' + $_.ProcessId + ' ' + $_.ParentProcessId }";
+const run = (file, args) =>
+  new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout: 12000, maxBuffer: 1 << 24 }, (err, out) => resolve(err ? '' : out)));
+let scanned = {}; // {key, out}: the listeners at the last scan, and its answer
 // groups holds the pane ids of each workspace. The answer holds each workspace's ports.
-ipcMain.handle('ports', (_e, groups) =>
-  new Promise((resolve) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PORT_SCAN], { windowsHide: true, timeout: 12000, maxBuffer: 1 << 24 }, (err, out) => {
-      const rows = (err ? '' : out).split(/\r?\n/).map((l) => l.split(' '));
-      const pick = (tag) => rows.filter((r) => r[0] === tag).map((r) => [Number(r[1]), Number(r[2])]);
-      const procs = pick('p');
-      const listeners = pick('l');
-      resolve(groups.map((ids) => Lib.ports(ids.map((id) => ptys.get(id)?.pty.pid).filter(Boolean), procs, listeners)));
-    });
-  })
-);
+ipcMain.handle('ports', async (_e, groups) => {
+  // A listening socket has port 0 at its other end. The word for the state depends on the Windows language.
+  const listeners = [...(await run('netstat.exe', ['-ano'])).matchAll(/^\s*TCP\s+\S+:(\d+)\s+\S+:0\s.*?(\d+)\s*$/gm)].map((l) => [Number(l[1]), Number(l[2])]);
+  const key = listeners.join(' ');
+  if (scanned.key !== key) scanned = { key, out: run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_SCAN]) };
+  const out = await scanned.out;
+  if (!out) scanned = {}; // The scan failed. The next round tries again.
+  const procs = out.split(/\r?\n/).map((line) => line.split(' ').map(Number));
+  return groups.map((ids) => Lib.ports(ids.map((id) => ptys.get(id)?.pty.pid).filter(Boolean), procs, listeners));
+});
 // The GitHub CLI finds the pull request of the folder's branch. Asked once a minute per branch.
 const prs = new Map(); // cwd -> {branch, at, pr}
 ipcMain.handle('pr', (_e, cwd, branch) => {
@@ -281,6 +283,7 @@ ipcMain.handle('agent-models', async (_e, agent) => {
 // Antigravity's list comes from its own program, so a pane waits at most 6 seconds for it and then starts on Antigravity's own default.
 const usualModel = async (agent) =>
   defaultModel(agent, await Promise.race([agentModels(agent, os.homedir()), new Promise((r) => setTimeout(r, 6000, []))]))?.id;
+ipcMain.handle('usage', usage);
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));
 ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
 ipcMain.handle('pty:spawn', async (_e, opts) => spawnPane({ ...opts, model: opts.model || (opts.agent ? await usualModel(opts.agent) : undefined) }));

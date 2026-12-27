@@ -18,12 +18,24 @@ function start(file) {
   }
 }
 
-// Newest Claude session first. Folders without a stored Claude session come last.
+// The rows of a query on another program's SQLite file, which is opened for reading only.
+function rows(file, sql) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+}
+
+// Newest session of any agent first. Folders without a recorded session come last.
 const knownProjects = (where) => projectTimes(where).map(([cwd]) => cwd);
 
-// [folder, time of its newest Claude session or 0], in that order.
+// [folder, time of its newest session or 0], in that order.
 function projectTimes({ home, localAppData, appData }) {
   const stored = path.join(home, '.claude', 'projects');
+  const codex = path.join(home, '.codex');
   const sessions = (dir) =>
     list(dir)
       .filter((file) => file.endsWith('.jsonl'))
@@ -33,8 +45,8 @@ function projectTimes({ home, localAppData, appData }) {
   const add = (cwd, time = 0) => {
     if (!isFolder(cwd)) return;
     const real = fs.realpathSync.native(cwd); // "c:/x" and "C:\X" are one folder
-    // Claude's own scratch folders and the temporary folders are in the local app data folder.
-    if (!inside(localAppData, real)) found.set(real, Math.max(time, found.get(real) || 0));
+    // Claude's own scratch folders and the temporary folders are in the local app data folder. Codex keeps its working copies in its own.
+    if (!inside(localAppData, real) && !inside(codex, real)) found.set(real, Math.max(time, found.get(real) || 0));
   };
   for (const cwd of Object.keys(readJson(path.join(home, '.claude.json')).projects || {})) {
     add(cwd, sessions(path.join(stored, sessionFolder(cwd)))[0]?.time);
@@ -60,10 +72,29 @@ function projectTimes({ home, localAppData, appData }) {
   };
   // Codex names every folder it was trusted in as a [projects.'<folder>'] table.
   each(() => {
-    const config = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
+    const config = fs.readFileSync(path.join(codex, 'config.toml'), 'utf8');
     for (const [, plain, quoted] of config.matchAll(/^\[projects\.(?:'([^'\n]*)'|("(?:[^"\\\n]|\\.)*"))\]/gm)) add(plain ?? JSON.parse(quoted));
   });
-  // The Antigravity app keeps the folders it has opened as file: addresses.
+  // Its app and its command line both record their sessions and projects in state_<version>.sqlite.
+  const version = (file) => Number(/^state_(\d+)\.sqlite$/.exec(path.basename(file))?.[1]);
+  const state = list(codex).filter(version).sort((a, b) => version(a) - version(b)).pop();
+  for (const sql of [
+    'SELECT cwd AS folder, max(updated_at) * 1000 AS time FROM threads GROUP BY cwd',
+    'SELECT path AS folder, created_at_ms AS time FROM project_roots JOIN projects ON id = project_id',
+  ]) {
+    each(() => {
+      for (const { folder, time } of rows(state, sql)) add(folder.replace(/^\\\\\?\\/, ''), time);
+    });
+  }
+  // The Antigravity app and its command line record the folders of each conversation as file: addresses.
+  for (const app of ['antigravity', 'antigravity-cli']) {
+    each(() => {
+      for (const { folders, time } of rows(path.join(home, '.gemini', app, 'conversation_summaries.db'), 'SELECT workspace_uris AS folders, last_modified_time AS time FROM conversation_summaries')) {
+        for (const address of JSON.parse(folders || '[]')) if (address.startsWith('file:')) add(fileURLToPath(address), Date.parse(time) || 0);
+      }
+    });
+  }
+  // Its editor, the older app, keeps the folders it has opened here.
   each(() => {
     const storage = readJson(path.join(appData, 'Antigravity', 'User', 'globalStorage', 'storage.json'));
     for (const address of Object.keys(storage.profileAssociations.workspaces)) if (address.startsWith('file:')) add(fileURLToPath(address));
@@ -141,4 +172,22 @@ async function projectDates(where) {
   return dates;
 }
 
-module.exports = { knownProjects, projectDates, matchRepos };
+// Makes the folder of a new project and returns its path. An existing folder is never touched.
+async function createProject(parent, name) {
+  if (/[<>:"/\\|?*\x00-\x1f]|[. ]$|^ |^$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) {
+    throw new Error('Windows does not allow that folder name. Leave out < > : " / \\ | ? * and a dot at the end.');
+  }
+  const cwd = path.join(parent, name);
+  try {
+    fs.mkdirSync(cwd);
+  } catch (err) {
+    if (err.code === 'EEXIST') throw new Error(`"${name}" already exists there. Pick another name, or open it from the project list.`);
+    if (err.code === 'ENOENT') throw new Error(`The folder ${parent} is gone. Pick another place.`);
+    throw err;
+  }
+  // The project list finds repositories, so the project is listed before an agent has worked in it. Without git it still opens.
+  await run('git', ['init', '-q', cwd], 8000);
+  return cwd;
+}
+
+module.exports = { createProject, knownProjects, projectDates, matchRepos };

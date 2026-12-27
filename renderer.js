@@ -24,6 +24,8 @@ const ICONS = {
   down: 'M4 5h16v14H4zM4 12h16',
   close: 'M7 7l10 10M17 7L7 17',
   folder: 'M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+  arrow: 'M9 6l6 6-6 6',
+  ring: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0 -18',
   fill: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
 };
 const icon = (name) => {
@@ -34,6 +36,8 @@ const icon = (name) => {
   svg.firstChild.setAttribute('d', ICONS[name]);
   return svg;
 };
+// The words of an error from the main process, without Electron's prefix.
+const reason = (err) => err.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 // The small colored square that says which agent something belongs to.
 const mark = (node, kind) => {
@@ -58,7 +62,7 @@ function saveNow() {
     active: workspaces.indexOf(active),
     fullAccess,
     solo,
-    workspaces: workspaces.map(({ name, cwd, tree, focus }) => ({ name, cwd, tree, focus })),
+    workspaces: workspaces.map(({ name, cwd, tree, focus, unfolded }) => ({ name, cwd, tree, focus, unfolded })),
   });
 }
 
@@ -203,16 +207,16 @@ function compose(v) {
         if (isOpen() && ear) say(LISTENING); // after a note about a model's download
         settle(words);
       }, (err) => {
-        if (isOpen()) say(err.message.replace(/^Error invoking remote method [^:]+: (Error: )?/, ''));
+        if (isOpen()) say(reason(err));
         settle(drafts.get(n) || ''); // the draft stays as the words of this phrase
       })
       .finally(() => --pending);
   };
   let sketching = false;
   let sketched = 0;
-  // Writes the phrase being said, as far as it has got. One draft at a time and at most one every 0.4 s, so they never wait in a line.
+  // Writes the phrase being said, as far as it has got. One draft at a time and at most one a second, so they never wait in a line.
   const sketch = async () => {
-    const sofar = !sketching && performance.now() - sketched > 400 && ear?.current();
+    const sofar = !sketching && performance.now() - sketched > 1000 && ear?.current();
     if (!sofar) return;
     [sketching, sketched] = [true, performance.now()];
     const n = heard + 1;
@@ -349,6 +353,48 @@ async function addWorkspace(v) {
   }, () => {});
 }
 
+// Asks for a name, makes that folder next to the other projects and opens it on the choice of agent.
+async function newProject() {
+  const box = document.getElementById('new-project');
+  if (box.open) return box.close();
+  let parent = stored('parent', null) || Lib.usualParent(await cmux.projects()) || env.home;
+  const name = el('input', { placeholder: 'Name of the project', required: true, maxLength: 100, autocomplete: 'off', spellcheck: false });
+  name.setAttribute('aria-label', name.placeholder);
+  const place = el('small', {});
+  const problem = el('p', {});
+  problem.setAttribute('role', 'alert');
+  name.oninput = () => {
+    place.textContent = `New folder: ${parent.replace(/\\?$/, '\\')}${name.value.trim() || '...'}`;
+    problem.textContent = '';
+  };
+  const elsewhere = async () => {
+    const folder = await cmux.pickFolder('Where new projects go');
+    if (!folder) return;
+    parent = folder;
+    localStorage.setItem('parent', JSON.stringify(folder));
+    name.oninput();
+    name.focus();
+  };
+  const create = el('button', { className: 'create', textContent: 'Create project' });
+  const form = el('form', {}, name, place, problem,
+    el('div', { className: 'pair' }, create, el('button', { type: 'button', textContent: 'Other place', onclick: elsewhere })));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    create.disabled = true; // A second Enter would report the folder that the first one just made.
+    try {
+      const cwd = await cmux.createProject(parent, name.value.trim());
+      box.close();
+      openWorkspace(cwd);
+    } catch (err) {
+      problem.textContent = reason(err);
+      create.disabled = false;
+    }
+  };
+  name.oninput();
+  box.replaceChildren(form);
+  if (!box.open) box.showModal();
+}
+
 // Starts a pane's program again, in place. `cont` asks the agent to go on with its conversation.
 function restart(v, cont) {
   const { pane, ws } = v;
@@ -421,6 +467,19 @@ async function refreshWorkspaces() {
   renderSidebar();
 }
 
+// The running terminals of a project, one line each, under its line in the sidebar. A click goes to that terminal.
+function threadList(ws) {
+  const running = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter((v) => v?.running);
+  return el('ul', { className: 'threads' }, ...(running.length ? running : [null]).map((v) => {
+    if (!v) return el('li', { textContent: 'Nothing is running here.' });
+    const status = el('span', { className: 'status', textContent: STATES[v.state] || (isAgent(v) ? 'Ready' : '') });
+    status.dataset.state = v.state || '';
+    const button = el('button', { title: v.message || '', onclick: () => focusPane(v.pane.id) }, mark(el('b', { textContent: LABELS[v.pane.kind] }), v.pane.kind), status);
+    if (v.state && v.message) button.append(el('small', { textContent: v.message }));
+    return el('li', {}, button);
+  }));
+}
+
 function renderSidebar() {
   const list = document.getElementById('workspaces');
   const hadFocus = list.contains(document.activeElement);
@@ -432,7 +491,7 @@ function renderSidebar() {
         el('span', { className: 'name', textContent: ws.name }));
       if (ws.branch) button.append(el('span', { className: 'meta', textContent: ws.branch }));
       if (ws.ports?.length) button.append(el('span', { className: 'meta ports', textContent: `Ports ${ws.ports.join(', ')}` }));
-      if (top) {
+      if (top && !ws.unfolded) {
         const status = el('span', { className: 'status', textContent: `${LABELS[top.pane.kind]}: ${STATES[top.state]}` });
         status.dataset.state = top.state;
         button.append(status);
@@ -443,7 +502,15 @@ function renderSidebar() {
       button.setAttribute('aria-current', ws === active);
       const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
       close.setAttribute('aria-label', `Close workspace ${ws.name}`);
-      const item = el('li', {}, button, close);
+      const arrow = el('button', { className: 'ws-arrow', title: `${ws.unfolded ? 'Hide' : 'Show'} what is running in ${ws.name}`, onclick: () => {
+        ws.unfolded = !ws.unfolded;
+        save();
+        renderSidebar();
+        list.children[i].querySelector('.ws-arrow').focus(); // The list was made anew.
+      } }, icon('arrow'));
+      arrow.setAttribute('aria-label', arrow.title);
+      arrow.setAttribute('aria-expanded', !!ws.unfolded);
+      const item = el('li', {}, arrow, button, close);
       if (ws.pr) {
         const { number, state, url } = ws.pr;
         item.append(el('a', { className: 'pr', href: url, textContent: `Pull request #${number}, ${state}`, onclick: (e) => {
@@ -451,6 +518,7 @@ function renderSidebar() {
           cmux.openExternal(url);
         } }));
       }
+      if (ws.unfolded) item.append(threadList(ws));
       return item;
     })
   );
@@ -463,9 +531,11 @@ function renderSidebar() {
 let knownFolders = [];
 function renderRecent() {
   const isOpen = (cwd) => workspaces.some((w) => w.cwd.toLowerCase() === cwd.toLowerCase());
-  // With GitHub reachable, the list is the user's repositories under their GitHub names. Other folders stay in the list at the top left.
-  const github = knownFolders.filter((cwd) => projectDates[cwd]?.repo);
-  const listed = github.length ? github : knownFolders;
+  const last = (cwd) => Math.max(projectDates[cwd]?.used || 0, opened[cwd] || 0, projectDates[cwd]?.pushed || 0);
+  // With GitHub reachable, the list is the user's repositories under their GitHub names, and the folders used in the last 14 days,
+  // so a project just made in Claude, Codex or Antigravity is there before it is on GitHub. Older folders stay in the list at the top left.
+  const github = knownFolders.some((cwd) => projectDates[cwd]?.repo);
+  const listed = knownFolders.filter((cwd) => !github || projectDates[cwd]?.repo || Date.now() - last(cwd) < 14 * 86400000);
   const folders = Lib.sortProjects(listed.filter((cwd) => !isOpen(cwd)), 'recent', projectDates, opened);
   // Two folders with one name also show the folder they are in.
   const all = listed.map(folderName);
@@ -474,17 +544,88 @@ function renderRecent() {
     if (projectDates[cwd]?.repo) return projectDates[cwd].repo;
     return all.indexOf(name) === all.lastIndexOf(name) ? name : `${name} in ${folderName(cwd.slice(0, -name.length - 1)) || cwd}`;
   };
-  document.getElementById('recent-label').textContent = github.length ? 'Your GitHub projects' : 'Recent projects';
-  const last = (cwd) => Math.max(projectDates[cwd]?.used || 0, opened[cwd] || 0, projectDates[cwd]?.pushed || 0);
+  document.getElementById('recent-label').textContent = github ? 'Your projects' : 'Recent projects';
   document.getElementById('recent-label').hidden = !folders.length;
   document.getElementById('recent').replaceChildren(...folders.map((cwd) =>
     el('li', {}, el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) })))));
 }
-async function refreshRecent() {
-  knownFolders = await cmux.projects();
+let datesRead = 0;
+async function refreshRecent(folders) {
+  knownFolders = folders;
+  datesRead = Date.now();
   renderRecent();
   projectDates = await cmux.projectDates();
   renderRecent();
+}
+
+// Takes over projects that were made or removed in another program. The dates take a git run per folder, so they are read again
+// only when the set of folders changed, or once a minute when the user comes back to this window.
+async function syncProjects(back = false) {
+  const folders = await cmux.projects();
+  if (!folders.length) return; // A record was being written. The next round reads it.
+  const changed = folders.length !== knownFolders.length || folders.some((cwd) => !knownFolders.includes(cwd));
+  if (changed || (back && Date.now() - datesRead > 60000)) await refreshRecent(folders);
+}
+
+// ---- usage of the plans ----
+
+const plans = {}; // agent -> {limits, at}, the last figures that arrived
+let asking = false;
+function ring(agent) {
+  // The fuller of the session and the week, because that one stops the agent first. A limit of a single model stops only that model.
+  const used = Math.max(0, ...(plans[agent]?.limits || []).filter((l) => !l.only).map((l) => l.used));
+  const svg = icon('ring');
+  svg.classList.add('ring');
+  svg.dataset.agent = agent;
+  const arc = svg.firstChild.cloneNode();
+  svg.firstChild.classList.add('track');
+  arc.classList.add('used');
+  arc.setAttribute('pathLength', 100);
+  arc.setAttribute('stroke-dasharray', `${used} 100`);
+  if (used) svg.append(arc);
+  return { svg, text: plans[agent] ? `${LABELS[agent]} ${used}% used` : `${LABELS[agent]} unknown` };
+}
+function renderUsage() {
+  const button = document.getElementById('usage-button');
+  const rings = AGENTS.map(ring);
+  button.lastChild.replaceChildren(...rings.map((r) => r.svg));
+  button.title = `How much of each plan is used up\n${rings.map((r) => r.text).join('\n')}`;
+  button.setAttribute('aria-label', `Usage. ${rings.map((r) => r.text).join(', ')}`);
+  const time = (ms, style) => new Date(ms).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', ...style });
+  document.getElementById('usage').replaceChildren(...AGENTS.flatMap((agent) => {
+    const plan = plans[agent];
+    const head = el('h3', {}, mark(el('span', { textContent: LABELS[agent] }), agent), el('small', { textContent: plan ? `as of ${time(plan.at)}` : '' }));
+    if (!plan) return [head, el('p', { textContent: asking ? 'Asking for the figures' : `No figures. Start ${LABELS[agent]} in a pane and check that it is signed in to a plan.` })];
+    return [head, ...plan.limits.map(({ name, used, resets, only }) => {
+      const meter = el('meter', { max: 100, value: used });
+      meter.setAttribute('aria-label', `${LABELS[agent]}, ${name}`);
+      return el('div', { className: `limit${used >= 80 ? ' high' : ''}` },
+        el('span', { textContent: only ? `${name}, ${only} only` : name }),
+        el('span', { textContent: `${used}% used, ${100 - used}% left` }),
+        meter,
+        el('small', { textContent: resets ? `Starts again ${time(resets, { weekday: 'short', month: 'short', day: 'numeric' })}` : 'Nothing used yet' }));
+    })];
+  }));
+}
+// Each agent's program is started to ask it, so this runs every five minutes and when the panel opens, and never for a minimized window.
+async function refreshUsage() {
+  if (asking || document.hidden) return;
+  asking = true;
+  renderUsage();
+  try {
+    const now = await cmux.usage();
+    // An agent that did not answer keeps its last figures, with the time they are from.
+    for (const agent of AGENTS) if (now[agent].length) plans[agent] = { limits: now[agent], at: Date.now() };
+  } finally {
+    asking = false;
+    renderUsage();
+  }
+}
+function showUsage() {
+  const box = document.getElementById('usage');
+  if (box.open) return box.close();
+  box.showModal();
+  refreshUsage();
 }
 
 // ---- full access ----
@@ -566,7 +707,7 @@ function layout() {
     // Left alone when nothing changed, because taking a terminal out of the page and back resets its scroll position.
     if (tiles.length !== strip.children.length || tiles.some((t, i) => t !== strip.children[i])) strip.replaceChildren(...tiles);
     strip.hidden = !small.length;
-    if (!active) stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left to start.' }));
+    if (!active) stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left, or make a new one.' }));
   }
   old.forEach((n) => n.remove());
   const press = (button, on, title) => {
@@ -991,6 +1132,7 @@ function terminal(v) {
   v.observer.observe(box);
 
   v.running = true;
+  renderSidebar(); // It is one more line under its project.
   const speak = el('button', { title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) }, icon('mic'), 'Speak');
   speak.setAttribute('aria-label', speak.title);
   v.el.querySelector('.status').after(speak);
@@ -1139,18 +1281,23 @@ cmux.onFocusPane((id) => views.has(id) && focusPane(id));
 window.addEventListener('focus', () => {
   const v = focusedView();
   if (v) markRead(v);
+  syncProjects(true);
 });
 window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = () => addWorkspace(); // Without the click event, which addWorkspace would take for a terminal.
+document.getElementById('new-project-button').onclick = newProject;
 document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('overview').onclick = toggleOverview;
 document.getElementById('hide-sidebar').onclick = toggleSidebar;
 if (localStorage.getItem('sidebar') === 'hidden') toggleSidebar();
 document.getElementById('skills-button').onclick = showSkills;
+document.getElementById('usage-button').onclick = showUsage;
 document.getElementById('help-button').onclick = () => document.getElementById('help').showModal();
 new ResizeObserver(() => overview && layout()).observe(stage); // The tiles are sized to the window.
 document.getElementById('full-access').onclick = toggleFullAccess;
 setInterval(refreshWorkspaces, 15000);
+setInterval(refreshUsage, 300000);
+setInterval(syncProjects, 60000); // Seldom, because reading the records holds up the terminals for about a tenth of a second.
 
 (async () => {
   env = await cmux.init();
@@ -1159,6 +1306,7 @@ setInterval(refreshWorkspaces, 15000);
   renderFullAccess();
   workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
   showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
-  refreshRecent();
+  syncProjects();
+  refreshUsage();
   if (!workspaces.length) addWorkspace(); // Nothing is open yet, so the projects are shown straight away.
 })();

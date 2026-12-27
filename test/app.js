@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { start, until, sleep } = require('./driver');
+const { ANSWERS } = require('./answers');
 
 (async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-test-'));
@@ -20,10 +21,14 @@ const { start, until, sleep } = require('./driver');
   const fakes = path.join(data, 'fakes');
   fs.mkdirSync(fakes);
   fs.writeFileSync(path.join(fakes, 'gh.cmd'), '@echo {"number":7,"state":"OPEN","url":"https://github.com/o/r/pull/7"}\r\n');
-  for (const name of ['codex', 'agy']) fs.writeFileSync(path.join(fakes, `${name}.cmd`), '@echo ARGS %* END\r\n');
+  for (const [agent, answer] of Object.entries(ANSWERS)) fs.writeFileSync(path.join(fakes, `usage-${agent}`), answer);
+  for (const [name, ask, agent] of [['codex', 'app-server', 'codex'], ['agy', 'usage', 'gemini']]) {
+    fs.writeFileSync(path.join(fakes, `${name}.cmd`), `@if "%~1"=="${ask}" (type "%~dp0usage-${agent}" & exit /b)\r\n@echo ARGS %* END\r\n`);
+  }
   // This stand-in Claude is signed out while the file "signed-out" exists.
   const signedOut = path.join(fakes, 'signed-out');
   fs.writeFileSync(path.join(fakes, 'claude.cmd'), [
+    '@if "%~1 %~2"=="-p /usage" (type "%~dp0usage-claude" & exit /b)',
     '@if "%~1 %~2"=="auth status" if exist "%~dp0signed-out" exit /b 1',
     // A sign-in takes two seconds, so a second pane starts while the first is still signing in.
     '@if "%~1 %~2"=="auth login" (echo x>>"%~dp0sign-ins" & ping -n 3 127.0.0.1 >nul & del "%~dp0signed-out")',
@@ -69,6 +74,7 @@ const { start, until, sleep } = require('./driver');
     assert.equal(await app.run('document.querySelector(".ws .ports").textContent'), `Ports ${listening}`);
     assert.equal(await app.run('document.querySelectorAll(".ports, .pr").length'), 1 + 1); // workspace two has neither
     await line('$l.Stop()');
+    await until(async () => { await app.run('refreshWorkspaces()'); return app.run('!document.querySelector(".ports")'); }, 'a closed port leaves the sidebar');
     console.log('ok pull request and listening port shown');
 
     const link = path.join(startMenu, 'cmux for Windows.lnk');
@@ -113,6 +119,23 @@ const { start, until, sleep } = require('./driver');
     await until(async () => (await shares()).startsWith('0% 100% false') && (await shares()).endsWith('true'), 'one project fills the window again');
     await until(() => app.run(`views.get("p1").term.cols === ${cols}`), 'the terminal is back at its full width');
     console.log('ok open projects share the window side by side, and one can fill it');
+
+    // The arrow left of a project unfolds its running terminals. A click on one goes to it.
+    const threads = () => app.run('[...document.querySelectorAll("#workspaces > li")].map((li) => [...li.querySelectorAll(".threads li")].map((t) => [...(t.firstElementChild?.children || [t])].map((c) => c.textContent).join("|")).join(" / "))');
+    assert.deepEqual(await threads(), ['', '']);
+    for (const n of [1, 2]) await app.run(`document.querySelector("#workspaces > li:nth-child(${n}) .ws-arrow").click()`);
+    assert.equal(await app.run('document.activeElement.className + " " + document.activeElement.getAttribute("aria-expanded")'), 'ws-arrow true');
+    assert.deepEqual(await threads(), ['Terminal|', 'Nothing is running here.']);
+    await app.run('setStatus(views.get("p1"), { state: "working", message: "cut the hole" })');
+    assert.deepEqual(await threads(), ['Terminal|Working|cut the hole', 'Nothing is running here.']);
+    await app.run('setStatus(views.get("p1"), { state: null, message: "" })');
+    await app.run('showWorkspace(workspaces[1])');
+    await app.run('document.querySelector(".threads button").click()');
+    assert.equal(await app.run('active.name + " " + active.focus + " " + views.get("p1").el.contains(document.activeElement)'), 'one p1 true');
+    await app.run('document.querySelector(".ws-arrow").click()');
+    assert.deepEqual(await threads(), ['', 'Nothing is running here.']);
+    await app.run('focusPane("p1")');
+    console.log('ok the arrow of a project lists its running terminals, and a click goes to one');
 
     await app.key('B', 10, 66);
     assert.equal(await app.run('document.getElementById("sidebar").offsetWidth + " " + getComputedStyle(document.getElementById("recent")).display'), '46 none');
@@ -169,6 +192,20 @@ const { start, until, sleep } = require('./driver');
     assert.match(await app.run('document.getElementById("help").open && document.getElementById("help").textContent'), /Speak\./);
     await app.run('document.getElementById("help").close()');
     console.log('ok the skills panel names a skill in the prompt, and the help panel opens');
+
+    // The circles in the sidebar and the panel behind them show what each agent's program answered.
+    const usageLabel = () => app.run('document.getElementById("usage-button").getAttribute("aria-label")');
+    await until(async () => (await usageLabel()) === 'Usage. Claude 28% used, Codex 85% used, Gemini 21% used', 'usage of the three plans');
+    await app.run('document.getElementById("usage-button").click()');
+    await until(() => app.run('!asking'), 'fresh figures');
+    assert.deepEqual(await app.run('[...document.querySelectorAll("#usage .limit")].map((l) => l.children[0].textContent + ": " + l.children[1].textContent + (l.matches(".high") ? " !" : ""))'), [
+      'Session: 6% used, 94% left', 'Week: 28% used, 72% left', 'Week, Fable only: 46% used, 54% left', 'Session: 85% used, 15% left !', 'Week: 3% used, 97% left', 'Session: 0% used, 100% left', 'Week: 21% used, 79% left']);
+    // An agent that stops answering keeps its last figures.
+    fs.writeFileSync(path.join(fakes, 'usage-codex'), 'not signed in');
+    await app.run('refreshUsage()');
+    assert.match(await usageLabel(), /Codex 85% used/);
+    await app.run('document.getElementById("usage").close()');
+    console.log('ok the usage circles and panel show the session and the week of each plan');
 
     await line('echo ("a" + "b" * 3)');
     await has('abbb');
@@ -353,14 +390,49 @@ const { start, until, sleep } = require('./driver');
     assert.equal(await app.run('active.cwd + "|" + focusedView().pane.kind'), `${again}|choose`);
     assert.equal(await app.run(`[...document.querySelectorAll("#recent button")].some((b) => b.title.startsWith(${JSON.stringify(again)}))`), false, 'an open project is not listed as recent');
     console.log('ok a recent project opens with one click, on the choice of agent');
+
+    // A project that another program records while this window is open appears in the sidebar when the user comes back to it.
+    const elsewhere = path.join(data, 'made elsewhere');
+    fs.mkdirSync(elsewhere);
+    const record = JSON.parse(fs.readFileSync(path.join(home, '.claude.json')));
+    record.projects[elsewhere] = {};
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify(record));
+    await app.run('window.dispatchEvent(new Event("focus"))');
+    const listed = 'document.querySelectorAll("#recent button b")';
+    await until(() => app.run(`[...${listed}].some((b) => b.textContent === "made elsewhere")`), 'project of another program', 5000);
+    fs.rmSync(elsewhere, { recursive: true });
+    await app.run('syncProjects()');
+    assert.equal(await app.run(`[...${listed}].some((b) => b.textContent === "made elsewhere")`), false, 'a deleted folder leaves the list');
+    console.log('ok a project made in another program appears by itself');
+
+    // New project: a name and Enter make the folder next to the other projects and open it on the choice of agent.
+    const box = 'document.getElementById("new-project")';
+    const place = fs.realpathSync.native(data);
+    await app.run('document.getElementById("new-project-button").click()');
+    await until(() => app.run(`${box}.open`), 'new project box');
+    await app.type('my project');
+    assert.equal(await app.run(`${box}.querySelector("small").textContent`), `New folder: ${path.join(place, 'my project')}`);
+    await app.run(`${box}.querySelector("form").requestSubmit()`);
+    await until(() => app.run(`/^"my project" already exists there/.test(${box}.querySelector("p").textContent)`), 'a taken name is refused');
+    if (process.env.CMUX_SHOT) await app.shot(process.env.CMUX_SHOT);
+    await app.run(`${box}.querySelector("input").value = ""`);
+    for (const letter of 'arm 4') await app.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: letter, text: letter });
+    await app.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
+    await until(() => app.run('active.name === "arm 4"'), 'new project open');
+    assert.equal(await app.run(`${box}.open + "|" + active.cwd + "|" + focusedView().pane.kind`), `false|${path.join(place, 'arm 4')}|choose`);
+    assert.ok(fs.existsSync(path.join(data, 'arm 4', '.git')));
+    await app.key('4', 0, 52);
+    await has('arm 4>');
+    console.log('ok a new project gets its folder and opens, and a taken name is refused');
     assert.deepEqual(app.errors, []);
     await app.close();
 
     // The real recognizer, when its model is on this computer: a sentence said by the Windows voice comes out as its words.
     if (!['whisper-small.en', 'moonshine-base-ONNX'].every((model) => fs.existsSync(path.join(os.homedir(), '.cmux-win', 'speech', 'onnx-community', model)))) console.log('SKIPPED the real speech check: the models are not downloaded');
     else {
+      // Three seconds of silence first, because on a busy computer the microphone opens late and the first word would be lost.
       const said = path.join(data, 'said.wav');
-      execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${said}', (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, 'Sixteen', 'Mono'))); $b = New-Object System.Speech.Synthesis.PromptBuilder; $b.AppendBreak([TimeSpan]::FromMilliseconds(600)); $b.AppendText('Add four mounting holes to the base plate.'); $b.AppendBreak([TimeSpan]::FromMilliseconds(1500)); $s.Speak($b); $s.Dispose()`]);
+      execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${said}', (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, 'Sixteen', 'Mono'))); $b = New-Object System.Speech.Synthesis.PromptBuilder; $b.AppendBreak([TimeSpan]::FromMilliseconds(3000)); $b.AppendText('Add four mounting holes to the base plate.'); $b.AppendBreak([TimeSpan]::FromMilliseconds(1500)); $s.Speak($b); $s.Dispose()`]);
       const quiet = path.join(data, 'speech-test');
       fs.mkdirSync(quiet);
       fs.writeFileSync(path.join(quiet, 'state.json'), JSON.stringify({ active: 0, workspaces: [{ name: 'said', cwd: quiet, tree: { id: 's1', kind: 'shell' }, focus: 's1' }] }));
@@ -373,7 +445,7 @@ const { start, until, sleep } = require('./driver');
       await until(async () => {
         const words = await app.run('focusedView().box?.querySelector("textarea").value');
         if (words) seen.add(words);
-        return /^Add (four|4) mounting holes to the base plate\.$/.test(words);
+        return /^Add (four|4) mounting holes to the base plate\.$/i.test(words);
       }, 'the sentence written by the recognizer', 90000);
       assert.ok(seen.size > 1, `words appear before the sentence ends: ${[...seen].join(' / ')}`);
       assert.deepEqual(app.errors, []);
