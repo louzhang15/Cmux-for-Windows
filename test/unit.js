@@ -49,3 +49,11 @@ test('address bar text', () => {
   assert.equal(Lib.parseUrl('two words'), 'https://www.google.com/search?q=two%20words');
   assert.equal(Lib.parseUrl('javascript:alert(1)').startsWith('https://www.google.com/'), true);
 });
+
+test('ports of a pane include the processes it started', () => {
+  const procs = [[10, 1], [11, 10], [12, 11], [20, 1], [21, 20]];
+  const listeners = [[5173, 12], [3000, 10], [3000, 11], [8080, 21], [445, 4]];
+  assert.deepEqual(Lib.ports([10], procs, listeners), [3000, 5173]);
+  assert.deepEqual(Lib.ports([10, 20], procs, listeners), [3000, 5173, 8080]);
+  assert.deepEqual(Lib.ports([], procs, listeners), []);
+});

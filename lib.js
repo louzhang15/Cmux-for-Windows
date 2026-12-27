@@ -93,6 +93,20 @@ const Lib = {
     return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
   },
 
+  // Ports that the processes in `roots`, or any process they started, listen on.
+  // procs is [[pid, parent pid]], listeners is [[port, pid]].
+  // shortcut: a parent pid that Windows gave to a new process adopts the wrong children, compare start times if a wrong port shows.
+  ports(roots, procs, listeners) {
+    const mine = new Set(roots);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [pid, parent] of procs) {
+        if (mine.has(parent) && !mine.has(pid)) grew = mine.add(pid);
+      }
+    }
+    return [...new Set(listeners.filter(([, pid]) => mine.has(pid)).map(([port]) => port))].sort((a, b) => a - b);
+  },
+
   parseUrl(text) {
     const t = text.trim();
     if (/^https?:\/\//i.test(t)) return t;

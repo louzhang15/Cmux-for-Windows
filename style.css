@@ -28,6 +28,7 @@ button:disabled { color: #697080; cursor: default; }
 .ws span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws .name { font-weight: 600; }
 .ws .meta { color: var(--dim); font-size: 12px; }
+.pr { display: block; padding: 0 10px 6px 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--blue); font-size: 12px; }
 .ws-close { position: absolute; top: 6px; right: 4px; width: 22px; height: 22px; padding: 0; color: var(--dim); }
 
 #stage { position: relative; flex: 1; min-width: 0; }
@@ -47,8 +48,10 @@ button:disabled { color: #697080; cursor: default; }
 .chooser { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; overflow: auto; }
 .chooser button { width: 220px; padding: 9px 12px; text-align: left; border-color: var(--line); }
 .chooser kbd { float: right; color: var(--dim); font: inherit; }
-#projects { width: 460px; max-height: 80vh; padding: 8px; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-#projects::backdrop { background: rgb(0 0 0 / 50%); }
+#projects { position: fixed; inset: 44px auto auto 8px; margin: 0; width: 460px; max-height: 80vh; padding: 8px; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#projects::backdrop { background: transparent; }
+#projects input { width: 100%; margin-bottom: 6px; padding: 7px 10px; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+#new-workspace { font-weight: 600; }
 #projects button { display: block; width: 100%; padding: 7px 10px; text-align: left; }
 #projects small { display: block; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
 .browser { height: 100%; display: flex; flex-direction: column; }

@@ -46,21 +46,34 @@ function openWorkspace(cwd) {
   showWorkspace(ws);
 }
 
-// Lists the folders the agents have worked in. The folder dialog is the last choice.
+// The project dropdown: the folders the agents have worked in. The folder dialog is the last choice.
 async function addWorkspace() {
   const box = document.getElementById('projects');
   if (box.open) return box.close();
   const folders = await cmux.projects();
   if (!folders.length) return openWorkspace(await cmux.pickFolder());
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const choice = (label, detail, cwd) => {
     const open = async () => {
       box.close();
-      openWorkspace(await cwd());
+      const folder = await cwd();
+      // A project that is already open is shown, so one project is one workspace.
+      const ws = folder && workspaces.find((w) => same(w.cwd, folder));
+      if (ws) showWorkspace(ws);
+      else openWorkspace(folder);
     };
     return el('button', { onclick: open, title: detail }, label, el('small', { textContent: detail }));
   };
+  const filter = el('input', { type: 'search', placeholder: 'Search projects' });
+  filter.setAttribute('aria-label', 'Search projects');
+  filter.oninput = () => {
+    const q = filter.value.trim().toLowerCase();
+    for (const b of box.querySelectorAll('button')) b.hidden = !b.textContent.toLowerCase().includes(q);
+  };
+  filter.onkeydown = (e) => e.key === 'Enter' && box.querySelector('button:not([hidden])')?.click();
   box.replaceChildren(
-    ...folders.map((cwd) => choice(folderName(cwd), cwd, () => cwd)),
+    filter,
+    ...folders.map((cwd) => choice(folderName(cwd) + (workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd)),
     choice('Other folder', 'Any folder on this computer', cmux.pickFolder)
   );
   if (!box.open) box.showModal();
@@ -72,7 +85,7 @@ function showWorkspace(ws) {
   layout();
   fresh.forEach(fill); // After layout, so a terminal starts at its real size and is not resized mid-output.
   if (ws) focusPane(ws.focus);
-  refreshBranches();
+  refreshWorkspaces();
 }
 
 function closeWorkspace(ws) {
@@ -86,8 +99,17 @@ function closeWorkspace(ws) {
   save();
 }
 
-async function refreshBranches() {
-  await Promise.all(workspaces.map(async (ws) => (ws.branch = await cmux.branch(ws.cwd))));
+// Branch, pull request and listening ports of every workspace.
+async function refreshWorkspaces() {
+  const list = [...workspaces];
+  const [ports] = await Promise.all([
+    cmux.ports(list.map((ws) => Lib.leaves(ws.tree).map((p) => p.id))),
+    ...list.map(async (ws) => {
+      ws.branch = await cmux.branch(ws.cwd);
+      ws.pr = ws.branch ? await cmux.pr(ws.cwd, ws.branch) : null;
+    }),
+  ]);
+  list.forEach((ws, i) => (ws.ports = ports[i]));
   renderSidebar();
 }
 
@@ -101,6 +123,7 @@ function renderSidebar() {
       const button = el('button', { className: 'ws', title: `${ws.cwd}${i < 9 ? `\nCtrl+${i + 1}` : ''}`, onclick: () => showWorkspace(ws) },
         el('span', { className: 'name', textContent: ws.name }));
       if (ws.branch) button.append(el('span', { className: 'meta', textContent: ws.branch }));
+      if (ws.ports?.length) button.append(el('span', { className: 'meta ports', textContent: `Ports ${ws.ports.join(', ')}` }));
       if (top) {
         const status = el('span', { className: 'status', textContent: `${LABELS[top.pane.kind]}: ${STATES[top.state]}` });
         status.dataset.state = top.state;
@@ -111,7 +134,15 @@ function renderSidebar() {
       button.setAttribute('aria-current', ws === active);
       const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
       close.setAttribute('aria-label', `Close workspace ${ws.name}`);
-      return el('li', {}, button, close);
+      const item = el('li', {}, button, close);
+      if (ws.pr) {
+        const { number, state, url } = ws.pr;
+        item.append(el('a', { className: 'pr', href: url, textContent: `Pull request #${number}, ${state}`, onclick: (e) => {
+          e.preventDefault();
+          cmux.openExternal(url);
+        } }));
+      }
+      return item;
     })
   );
   if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
@@ -142,6 +173,7 @@ function renderFullAccess() {
 // ---- layout ----
 
 function layout() {
+  document.getElementById('new-workspace').textContent = `${active ? active.name : 'Choose a project'} \u25BE`;
   stage.querySelectorAll('.bar, .empty').forEach((n) => n.remove());
   const visible = new Set();
   if (active) {
@@ -154,7 +186,7 @@ function layout() {
     }
     for (const b of bars) stage.append(createBar(b));
   } else {
-    stage.append(el('div', { className: 'empty', textContent: 'Choose "New workspace" and pick a project folder.' }));
+    stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left.' }));
   }
   for (const [id, v] of views) v.el.classList.toggle('hidden', !visible.has(id));
   save();
@@ -518,7 +550,7 @@ window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = addWorkspace;
 document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('full-access').onclick = toggleFullAccess;
-setInterval(refreshBranches, 15000);
+setInterval(refreshWorkspaces, 15000);
 
 (async () => {
   env = await cmux.init();
@@ -526,4 +558,5 @@ setInterval(refreshBranches, 15000);
   renderFullAccess();
   workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
   showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
+  if (!workspaces.length) addWorkspace(); // Nothing is open yet, so the projects are shown straight away.
 })();

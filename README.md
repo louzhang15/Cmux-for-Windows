@@ -15,7 +15,7 @@ npm start
 
 The first start adds **cmux for Windows** to the Start menu. To keep it on the taskbar, open Start, type `cmux`, right-click the result and choose **Pin to taskbar**. After that, one click on the taskbar starts it.
 
-Choose **New workspace**. The list shows every folder that Claude Code, Codex or the Antigravity app has worked in, with the newest Claude session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
+The project dropdown is at the top left and shows the name of the open project. It opens by itself when no project is open. Type in its search box to narrow the list, and pick a project to open it or to go back to it. The list shows every folder that Claude Code, Codex or the Antigravity app has worked in, with the newest Claude session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
 
 **Claude: earlier session**, **Codex: earlier session** and **Gemini: earlier session** start the agent on its own list of past sessions, including the ones started in its desktop app, an editor or another terminal. Antigravity shows its desktop app's conversations on the **Other** tab of that list.
 If an agent is not installed, the pane shows the install command and asks before it runs it.
@@ -25,6 +25,8 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 ## What it does
 
 - Each workspace is one project folder. The sidebar shows its git branch, agent status and latest message.
+- The sidebar lists the TCP ports that a workspace's panes listen on, such as a dev server's 5173. The list updates every 15 seconds.
+- The sidebar links the pull request of the workspace's branch, with its state. This needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 - Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell or a web browser.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
@@ -33,7 +35,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 
 | Key | Action |
 | --- | --- |
-| Ctrl+Shift+N | New workspace |
+| Ctrl+Shift+N | Project dropdown |
 | Ctrl+1 to Ctrl+9 | Go to workspace |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
 | Ctrl+Alt+arrows | Move between panes |
@@ -77,7 +79,7 @@ Codex and Antigravity can use the skills saved in Claude. Each time one of them 
 
 ## Not included
 
-cmux's command line and socket API, SSH workspaces, browser automation, pull request and port display, and themes.
+cmux's command line and socket API, SSH workspaces, browser automation and themes.
 
 ## Test
 

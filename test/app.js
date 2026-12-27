@@ -19,6 +19,7 @@ const { start, until, sleep } = require('./driver');
   // Stand-ins that print their arguments, so the test never starts a real agent.
   const fakes = path.join(data, 'fakes');
   fs.mkdirSync(fakes);
+  fs.writeFileSync(path.join(fakes, 'gh.cmd'), '@echo {"number":7,"state":"OPEN","url":"https://github.com/o/r/pull/7"}\r\n');
   for (const name of ['codex', 'agy']) fs.writeFileSync(path.join(fakes, `${name}.cmd`), '@echo ARGS %* END\r\n');
   // This stand-in Claude is signed out while the file "signed-out" exists.
   const signedOut = path.join(fakes, 'signed-out');
@@ -48,6 +49,15 @@ const { start, until, sleep } = require('./driver');
     await has('my project>');
     await until(() => app.run('document.querySelector(".ws .meta")?.textContent === "feature-x"'), 'git branch');
     console.log('ok shell opens in the workspace folder, branch shown');
+
+    assert.equal(await app.run('document.querySelector(".pr").textContent + " " + document.querySelector(".pr").href'), 'Pull request #7, open https://github.com/o/r/pull/7');
+    await line('$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); "port=" + $l.LocalEndpoint.Port');
+    const [, listening] = await until(async () => (await app.screen()).match(/^port=(\d+)/m), 'listener');
+    await app.run('refreshWorkspaces()');
+    assert.equal(await app.run('document.querySelector(".ws .ports").textContent'), `Ports ${listening}`);
+    assert.equal(await app.run('document.querySelectorAll(".ports, .pr").length'), 1 + 1); // workspace two has neither
+    await line('$l.Stop()');
+    console.log('ok pull request and listening port shown');
 
     const link = path.join(startMenu, 'cmux for Windows.lnk');
     const read = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${link}'); $s.TargetPath + '|' + $s.Arguments + '|' + $s.IconLocation`;
@@ -153,8 +163,18 @@ const { start, until, sleep } = require('./driver');
     await until(() => app.run('document.querySelectorAll("#projects button").length === 2'), 'project list');
     assert.equal(await app.run('document.querySelector("#projects small").textContent'), fs.realpathSync.native(project));
     await app.run('document.querySelector("#projects button").click()');
-    await until(() => app.run('active.name === "my project" && !document.getElementById("projects").open'), 'workspace for the listed folder');
-    console.log('ok New workspace lists the folders the agents have worked in');
+    await until(() => app.run('active.cwd.toLowerCase() === document.querySelector("#projects small").textContent.toLowerCase() && !document.getElementById("projects").open'), 'workspace for the listed folder');
+    const count = await app.run('workspaces.length');
+    assert.equal(await app.run('document.getElementById("new-workspace").textContent'), await app.run('active.name + " \u25BE"'));
+    await app.run('document.getElementById("new-workspace").click()');
+    await until(() => app.run('document.getElementById("projects").open'), 'dropdown');
+    assert.match(await app.run('document.querySelector("#projects button").textContent'), /\(open\)/);
+    await app.run('(() => { const i = document.querySelector("#projects input"); i.value = "zzz"; i.oninput(); })()');
+    assert.equal(await app.run('document.querySelectorAll("#projects button:not([hidden])").length'), 0);
+    await app.run('(() => { const i = document.querySelector("#projects input"); i.value = "MY PROJ"; i.oninput(); i.onkeydown({ key: "Enter" }); })()');
+    await until(() => app.run('!document.getElementById("projects").open'), 'dropdown closed');
+    assert.equal(await app.run('workspaces.length'), count, 'an open project is shown, not opened twice');
+    console.log('ok the project dropdown lists the folders, searches them, and goes back to an open project');
     assert.deepEqual(app.errors, []);
     await app.close();
     console.log('PASS');

@@ -8,6 +8,7 @@ const path = require('path');
 const pty = require('node-pty');
 const { shareSkills } = require('./skills');
 const { knownProjects } = require('./projects');
+const Lib = require('./lib');
 const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
 const AGENTS = {
@@ -210,6 +211,42 @@ ipcMain.handle('branch', (_e, cwd) =>
     );
   })
 );
+// One PowerShell run lists every process with its parent and every listening TCP port.
+const PORT_SCAN =
+  "Get-CimInstance Win32_Process | ForEach-Object { 'p ' + $_.ProcessId + ' ' + $_.ParentProcessId }; " +
+  "Get-NetTCPConnection -State Listen | ForEach-Object { 'l ' + $_.LocalPort + ' ' + $_.OwningProcess }";
+// groups holds the pane ids of each workspace. The answer holds each workspace's ports.
+ipcMain.handle('ports', (_e, groups) =>
+  new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PORT_SCAN], { windowsHide: true, timeout: 12000, maxBuffer: 1 << 24 }, (err, out) => {
+      const rows = (err ? '' : out).split(/\r?\n/).map((l) => l.split(' '));
+      const pick = (tag) => rows.filter((r) => r[0] === tag).map((r) => [Number(r[1]), Number(r[2])]);
+      const procs = pick('p');
+      const listeners = pick('l');
+      resolve(groups.map((ids) => Lib.ports(ids.map((id) => ptys.get(id)?.pty.pid).filter(Boolean), procs, listeners)));
+    });
+  })
+);
+// The GitHub CLI finds the pull request of the folder's branch. Asked once a minute per branch.
+const prs = new Map(); // cwd -> {branch, at, pr}
+ipcMain.handle('pr', (_e, cwd, branch) => {
+  const known = prs.get(cwd);
+  if (known?.branch === branch && Date.now() - known.at < 60000) return known.pr;
+  return new Promise((resolve) => {
+    // The shell lets Windows find gh.exe and also a gh.cmd. The command line is fixed text.
+    execFile('gh pr view --json number,state,url', { cwd, shell: true, windowsHide: true, timeout: 12000 }, (err, out) => {
+      let pr = null;
+      try {
+        const { number, state, url } = JSON.parse(err ? 'null' : out);
+        if (Number.isInteger(number) && /^https:\/\//.test(url)) pr = { number, state: String(state).toLowerCase(), url };
+      } catch {
+        // No pull request, no GitHub CLI, or not signed in: the sidebar shows none.
+      }
+      prs.set(cwd, { branch, at: Date.now(), pr });
+      resolve(pr);
+    });
+  });
+});
 ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts));
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.pty.write(data));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.get(id)?.pty.resize(cols, rows));
