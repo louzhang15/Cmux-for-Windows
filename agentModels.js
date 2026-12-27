@@ -4,7 +4,11 @@ const fs = require('fs');
 const path = require('path');
 
 // Claude Code's own aliases. Each one follows the newest model of its name.
-const CLAUDE = ['fable', 'opus', 'sonnet', 'haiku'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
+// Fable is the newest family, so the picker marks it. The other names say that they follow their own latest version.
+const CLAUDE = ['fable', 'opus', 'sonnet', 'haiku'].map((id, i) => {
+  const name = id[0].toUpperCase() + id.slice(1);
+  return { id, name: i ? `${name} (latest ${name})` : name };
+});
 
 // Codex keeps the list its server sent in this file.
 function codexModels(home) {
