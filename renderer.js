@@ -122,39 +122,137 @@ async function showSkills() {
   box.showModal();
 }
 
-// A box to say or type a prompt in. Windows voice typing writes into a normal text box, and a terminal is not one.
+// Opens the microphone and hands over each phrase as 16 kHz samples. stop() also hands over the phrase being said.
+async function listen(onPhrase, onLevel) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, noiseSuppression: true, autoGainControl: true } });
+  const sound = new AudioContext({ sampleRate: 16000 });
+  const end = () => {
+    stream.getTracks().forEach((track) => track.stop()); // Windows then turns its microphone sign off
+    sound.close();
+  };
+  try {
+    await sound.audioWorklet.addModule('capture.js');
+  } catch (err) {
+    end();
+    throw err;
+  }
+  const capture = new AudioWorkletNode(sound, 'capture');
+  const cut = Lib.phrases(16000);
+  capture.port.onmessage = ({ data }) => {
+    cut.push(data).forEach(onPhrase);
+    onLevel(cut.level);
+  };
+  sound.createMediaStreamSource(stream).connect(capture);
+  return {
+    stop() {
+      capture.port.onmessage = null;
+      end();
+      const last = cut.flush();
+      if (last) onPhrase(last);
+    },
+  };
+}
+const MIC_ERRORS = {
+  NotFoundError: 'No microphone found. Plug one in, or type here.',
+  NotAllowedError: 'Windows blocks the microphone. Open Settings, Privacy, Microphone and let desktop apps use it. You can type here meanwhile.',
+  NotReadableError: 'Another program holds the microphone. Close it, then press the microphone button.',
+};
+
+// A box to say or type a prompt in. The app listens itself and writes each phrase into the box.
+// Without its speech engine it starts Windows voice typing, which writes into a normal text box and not into a terminal.
 function compose(v) {
   if (!v?.term) return;
-  if (!v.box) {
-    const text = el('textarea', { rows: 3, placeholder: 'Say or type your prompt. Enter sends it, Shift+Enter starts a new line, Esc closes.' });
-    text.setAttribute('aria-label', `Prompt for ${LABELS[v.pane.kind]}`);
-    const close = () => {
-      v.box.remove();
-      v.box = null;
-      v.term.focus();
-    };
-    const send = () => {
-      const prompt = text.value.trim();
-      close();
-      if (!prompt) return;
-      v.term.paste(prompt);
-      // After the pasted words have arrived, so the agent reads Enter as "send".
-      setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
-    };
-    text.onkeydown = (e) => {
-      if (e.key === 'Escape') close();
-      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        send();
-      }
-    };
-    v.box = el('div', { className: 'compose' }, text, el('button', { textContent: 'Send', onclick: send }));
-    v.body.append(v.box);
-  }
-  const text = v.box.querySelector('textarea');
+  if (v.box) return v.box.querySelector('textarea').focus();
+  const text = el('textarea', { rows: 3, placeholder: 'Say or type your prompt. Enter sends it, Shift+Enter starts a new line, Esc closes.' });
+  text.setAttribute('aria-label', `Prompt for ${LABELS[v.pane.kind]}`);
+  const note = el('small', { className: 'note' });
+  note.setAttribute('role', 'status');
+  const say = (words) => (note.textContent = words);
+  let ear = null; // the open microphone
+  let written = Promise.resolve(); // ends when every phrase heard so far is in the box
+  let pending = 0;
+  const box = el('div', { className: 'compose' });
+  const isOpen = () => v.box === box;
+  const hear = (phrase) => {
+    pending++;
+    written = written
+      .then(() => cmux.transcribe(phrase))
+      .then((words) => {
+        if (!words || !isOpen()) return;
+        text.value += (text.value && !/\s$/.test(text.value) ? ' ' : '') + words;
+        text.scrollTop = text.scrollHeight;
+      }, (err) => isOpen() && say(err.message.replace(/^Error invoking remote method [^:]+: (Error: )?/, '')))
+      .finally(() => --pending);
+  };
+  const mic = el('button', { className: 'mic', onclick: () => (ear ? rest() : wake()) }, icon('mic'));
+  const press = (on) => {
+    mic.setAttribute('aria-pressed', on);
+    mic.title = on ? 'Stop listening' : 'Listen to the microphone';
+    mic.setAttribute('aria-label', mic.title);
+    if (!on) mic.style.removeProperty('--level');
+  };
+  const wake = async () => {
+    press(true);
+    say('Starting the microphone');
+    try {
+      const mine = await listen(hear, (level) => mic.style.setProperty('--level', level.toFixed(2)));
+      if (!isOpen() || mic.getAttribute('aria-pressed') !== 'true') return mine.stop(); // closed or switched off meanwhile
+      ear = mine;
+      say('Listening. Your words appear after each pause.');
+    } catch (err) {
+      press(false);
+      say(MIC_ERRORS[err.name] || `The microphone did not start: ${err.message}`);
+    }
+    text.focus();
+  };
+  const rest = () => {
+    ear?.stop();
+    ear = null;
+    press(false);
+    say('');
+  };
+  const close = () => {
+    v.box = null;
+    rest();
+    box.remove();
+    v.term.focus();
+  };
+  let sending = false;
+  const send = async () => {
+    if (sending) return;
+    sending = true;
+    rest(); // hands over the phrase being said
+    if (pending) say('Writing your last words');
+    await written;
+    if (!isOpen()) return; // closed with Esc meanwhile
+    const prompt = text.value.trim();
+    close();
+    if (!prompt) return;
+    v.term.paste(prompt);
+    // After the pasted words have arrived, so the agent reads Enter as "send".
+    setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
+  };
+  text.onkeydown = (e) => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+  box.append(text, mic, el('button', { className: 'send', textContent: 'Send', onclick: send }), note);
+  v.box = box;
+  v.stopListening = rest;
+  v.body.append(box);
+  press(false);
   text.focus();
-  cmux.voice().catch(() => (text.placeholder = 'Voice typing did not start. Press the Windows key and H, or type here. Enter sends it.'));
+  cmux.speech().then((own) => {
+    if (!isOpen()) return;
+    if (own) return wake();
+    mic.hidden = true;
+    cmux.voice().catch(() => say('Voice typing did not start. Press the Windows key and H, or type here.'));
+  });
 }
+cmux.onSpeech((status) => document.querySelectorAll('.compose .note').forEach((note) => (note.textContent = status)));
 
 // The list of projects. With a terminal's view, the chosen folder becomes that terminal's own folder.
 async function addWorkspace(v) {
@@ -630,6 +728,7 @@ function fill(v) {
 
 function destroyView(v) {
   views.delete(v.pane.id);
+  v.stopListening?.(); // a Speak box of this pane lets go of the microphone
   v.observer?.disconnect();
   clearTimeout(v.fitTimer);
   clearTimeout(v.quietTimer);

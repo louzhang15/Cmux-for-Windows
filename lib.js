@@ -37,6 +37,52 @@ const Lib = {
     return out;
   },
 
+  // Cuts the sound of a microphone into phrases at the pauses, for the speech recognizer.
+  // push() takes the next block of samples and returns the phrases that ended with it. flush() returns the phrase still being said.
+  // level is how loud the last block was, from 0 to 1, for a meter.
+  phrases(rate, { pause = 0.7, longest = 20, lead = 0.3 } = {}) {
+    let room = 0.004; // how loud the room is with nobody speaking, followed slowly
+    let open = null; // the blocks of the phrase being said
+    let quiet = 0; // seconds of silence at its end
+    let length = 0;
+    let voiced = 0; // seconds of it that were speech
+    let before = []; // the last blocks before any speech, so the first syllable is kept
+    const close = () => {
+      const blocks = voiced >= 0.2 ? open : null; // shorter is a click or a cough
+      open = null;
+      if (!blocks) return null;
+      const phrase = new Float32Array(blocks.reduce((n, b) => n + b.length, 0));
+      blocks.reduce((at, b) => (phrase.set(b, at), at + b.length), 0);
+      return phrase;
+    };
+    const cut = {
+      level: 0,
+      push(block) {
+        const loud = Math.sqrt(block.reduce((sum, s) => sum + s * s, 0) / block.length);
+        const seconds = block.length / rate;
+        const speech = loud > Math.max(0.01, room * 3);
+        if (!speech) room += (loud - room) * 0.05;
+        cut.level = Math.min(1, loud * 6);
+        if (!open) {
+          before.push(block);
+          if (before.length * seconds > lead) before.shift();
+          if (!speech) return [];
+          [open, before, quiet, length, voiced] = [before, [], 0, before.length * seconds, seconds];
+          return [];
+        }
+        open.push(block);
+        length += seconds;
+        if (speech) [quiet, voiced] = [0, voiced + seconds];
+        else quiet += seconds;
+        if (quiet < pause && length < longest) return [];
+        const phrase = close();
+        return phrase ? [phrase] : [];
+      },
+      flush: () => (open ? close() : null),
+    };
+    return cut;
+  },
+
   // Equal shares of the window for n projects: side by side up to three, then in rows. A short last row is stretched.
   cells(n) {
     const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));

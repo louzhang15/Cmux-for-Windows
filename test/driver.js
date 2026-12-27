@@ -22,10 +22,11 @@ const freePort = () =>
     });
   });
 
-async function start(dataDir, env = process.env, focused = true) {
+// args are more switches for the app, such as a stand-in microphone.
+async function start(dataDir, env = process.env, focused = true, args = []) {
   const port = await freePort();
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/^(CLAUDE|ELECTRON_|NODE_OPTIONS)/i.test(k)));
-  const child = spawn(require('electron'), ['.', `--user-data-dir=${dataDir}`, `--remote-debugging-port=${port}`], { cwd: root, env: { ...clean, CMUX_HIDDEN: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(require('electron'), ['.', `--user-data-dir=${dataDir}`, `--remote-debugging-port=${port}`, ...args], { cwd: root, env: { ...clean, CMUX_HIDDEN: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));

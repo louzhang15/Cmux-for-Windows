@@ -40,11 +40,21 @@ const { start, until, sleep } = require('./driver');
   fs.mkdirSync(path.join(home, '.codex'));
   fs.writeFileSync(path.join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list', priority: 1 }] }));
   fs.writeFileSync(path.join(saved, 'SKILL.md'), '---\nname: saved-skill\ndescription: Saves things.\n---\n');
-  const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}`, USERPROFILE: home, LOCALAPPDATA: path.join(data, 'local'), APPDATA: path.join(data, 'roaming') };
+  // CMUX_SPEECH makes the recognizer a stand-in that reports how much sound it was given.
+  const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}`, USERPROFILE: home, LOCALAPPDATA: path.join(data, 'local'), APPDATA: path.join(data, 'roaming'), CMUX_SPEECH: 'fake' };
+  // A stand-in microphone, so the test never opens the real one. It plays half a second of silence, 1.5 seconds of a tone, then silence.
+  const tone = Float32Array.from({ length: 48000 * 3.5 }, (_, i) => (i > 24000 && i < 96000 ? 0.3 * Math.sin(i / 20) : 0));
+  const wav = Buffer.alloc(44 + tone.length * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + tone.length * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(48000, 24); wav.writeUInt32LE(96000, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(tone.length * 2, 40);
+  tone.forEach((sample, i) => wav.writeInt16LE(Math.round(sample * 32767), 44 + i * 2));
+  fs.writeFileSync(path.join(data, 'tone.wav'), wav);
+  const mic = ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.join(data, 'tone.wav')}%noloop`];
   // The app adds itself to the Start menu of this stand-in profile.
   const startMenu = path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
   fs.mkdirSync(startMenu, { recursive: true });
-  let app = await start(data, env);
+  let app = await start(data, env, true, mic);
   const has = (text) => until(async () => (await app.screen()).includes(text), text);
   const line = async (text) => { await app.type(text); await app.run('cmux.write(active.focus, "\\r")'); };
   try {
@@ -111,18 +121,30 @@ const { start, until, sleep } = require('./driver');
     await until(() => app.run(`views.get("p1").term.cols === ${cols}`), 'the terminal is back at its width beside the sidebar');
     console.log('ok the sidebar folds away and comes back');
 
-    // Speak opens a box in the pane. Words put into it, as voice typing does, are sent with Enter.
+    // Speak opens a box in the pane and listens. The phrase from the microphone is written into the box once it ends.
     await app.run('focusedView().el.querySelector("header button[title^=Say]").click()');
     assert.equal(await app.run('document.activeElement === focusedView().box.querySelector("textarea")'), true);
-    await app.type('echo spoken-words');
+    const heard = () => app.run('focusedView().box.querySelector("textarea").value');
+    await until(async () => /^heard 2\.\d s$/.test(await heard()), 'the phrase from the microphone, written into the box'); // 1.5 s of tone, 0.3 s before it and the 0.7 s pause
+    assert.equal(await app.run('focusedView().box.querySelector(".mic").getAttribute("aria-pressed") + " " + focusedView().box.querySelector(".note").textContent'), 'true Listening. Your words appear after each pause.');
+    // Typed words join the spoken ones, and Enter sends both.
+    await app.run('focusedView().box.querySelector("textarea").value = "echo"');
+    await app.type(' spoken-words');
     await app.key('Enter', 0, 13);
     await until(async () => /^spoken-words$/m.test(await app.screen()), 'spoken prompt sent');
     assert.equal(await app.run('focusedView().box'), null);
+    // Enter in the middle of a phrase waits for its words and sends them too.
+    await app.key('M', 10, 77);
+    await until(() => app.run('+focusedView().box?.querySelector(".mic").style.getPropertyValue("--level") > 0.2'), 'the tone is heard');
+    await sleep(500); // Less than a fifth of a second of sound counts as a click, not as speech.
+    await app.run('focusedView().box.querySelector("textarea").value = "echo cut-short:"');
+    await app.key('Enter', 0, 13);
+    await until(async () => /^cut-short:\s+heard\s+\d\.\d\s+s$/m.test(await app.screen()), 'the phrase being said is sent as well');
     await app.key('M', 10, 77);
     assert.equal(await app.run('!!focusedView().box'), true);
     await app.key('Escape', 0, 27);
     assert.equal(await app.run('focusedView().box'), null);
-    console.log('ok the Speak box sends what was said to the terminal');
+    console.log('ok the Speak box listens, writes each phrase into the box and sends it to the terminal');
 
     // The skills panel lists the shared skills. A search hides the others, and a click names the skill in the prompt.
     await app.run('document.getElementById("skills-button").click()');
@@ -193,7 +215,7 @@ const { start, until, sleep } = require('./driver');
 
     assert.deepEqual(app.errors, []);
     await app.close();
-    app = await start(data, env);
+    app = await start(data, env, true, mic);
     assert.equal(await app.run('Lib.leaves(workspaces[0].tree).map((p) => p.kind).join()'), 'shell,shell,browser');
     assert.equal(await app.run('Lib.leaves(workspaces[0].tree)[0].sessionId'), id);
     await has('my project>');

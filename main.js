@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, clipboard, dialog, ipcMain, session, shell } = require('electron');
 const { execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -8,6 +8,7 @@ const path = require('path');
 const pty = require('node-pty');
 const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
+const speech = require('./speech');
 const { knownProjects, projectDates } = require('./projects');
 const models = require('./models');
 const { agentModels, defaultModel } = require('./agentModels');
@@ -262,6 +263,9 @@ ipcMain.handle('pr', (_e, cwd, branch) => {
 ipcMain.handle('skills', () => listSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA }));
 // A hidden test window must not open voice typing over whatever the user is doing.
 ipcMain.handle('voice', () => (process.env.CMUX_HIDDEN ? false : startDictation().then(() => true)));
+// True when the Speak box can listen by itself. A hidden test window gets a microphone only if it is a stand-in one.
+ipcMain.handle('speech', () => speech.installed() && (!process.env.CMUX_HIDDEN || app.commandLine.hasSwitch('use-fake-device-for-media-stream')));
+ipcMain.handle('speech:transcribe', (_e, samples) => speech.transcribe(samples, (status) => win?.webContents.send('speech:status', status)));
 ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
 // Each model as {id, name}, with preferred on the one a pane without a choice starts on.
 ipcMain.handle('agent-models', async (_e, agent) => {
@@ -312,6 +316,9 @@ function createWindow() {
     backgroundColor: '#0e1217',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, webviewTag: true },
   });
+  // The microphone is for this window's Speak box, and for sound only. A page in a browser pane gets neither microphone nor camera.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, done, details) =>
+    done(permission !== 'media' || (contents === win.webContents && details.mediaTypes?.join() === 'audio')));
   win.loadFile('index.html');
   win.on('focus', () => win.flashFrame(false));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -356,6 +363,7 @@ function createWindow() {
 function quit() {
   const wait = ptys.size ? 600 : 0;
   for (const id of [...ptys.keys()]) killPane(id);
+  speech.stop();
   setTimeout(() => app.quit(), wait);
 }
 

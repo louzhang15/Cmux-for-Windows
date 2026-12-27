@@ -17,6 +17,25 @@ test('split, find neighbours and remove', () => {
   assert.equal(Lib.remove(leaf('a'), 'a'), null);
 });
 
+test('the microphone is cut into phrases at the pauses', () => {
+  const rate = 16000;
+  const block = (loud) => Float32Array.from({ length: 512 }, (_, i) => loud * Math.sin(i / 3));
+  const cut = Lib.phrases(rate);
+  const feed = (loud, seconds) => Array.from({ length: Math.round((seconds * rate) / 512) }, () => cut.push(block(loud))).flat();
+  assert.deepEqual(feed(0.002, 1), [], 'a quiet room is no phrase');
+  assert.deepEqual(feed(0.2, 1.5), [], 'a phrase is not cut while it is said');
+  const [phrase, ...more] = feed(0.002, 1);
+  // 1.5 s of speech, 0.3 s kept before it and the 0.7 s pause that ended it.
+  assert.ok(Math.abs(phrase.length / rate - 2.5) < 0.1, `${phrase.length / rate} s`);
+  assert.deepEqual(more, []);
+  assert.deepEqual(feed(0.2, 0.1).concat(feed(0.002, 1)), [], 'a click is not a phrase');
+  feed(0.2, 1);
+  assert.ok(Math.abs(cut.flush().length / rate - 1.3) < 0.1, 'stopping hands over the phrase being said');
+  assert.equal(cut.flush(), null);
+  // Speech without a pause is cut at 20 seconds, so the recognizer never gets more than it can take.
+  assert.equal(feed(0.2, 21).length, 1);
+});
+
 test('open projects share the window, and the arrow keys cross from one project to the next', () => {
   assert.deepEqual(Lib.cells(0), []);
   assert.deepEqual(Lib.cells(1), [{ x: 0, y: 0, w: 1, h: 1 }]);
