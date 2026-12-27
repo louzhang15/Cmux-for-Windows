@@ -21,9 +21,17 @@ function installed() {
 
 let child = null;
 let asked = 0;
+let idle;
 const waiting = new Map(); // phrase number -> {resolve, reject}
 
+// The recognizer holds the model in memory, so it is stopped after ten minutes without a phrase.
+function rest() {
+  clearTimeout(idle);
+  idle = setTimeout(() => waiting.size || stop(), 10 * 60 * 1000);
+}
+
 function start(onStatus) {
+  rest();
   child = utilityProcess.fork(path.join(__dirname, 'speech-worker.js'), [modelDir()], { serviceName: 'cmux speech' });
   child.on('message', (m) => {
     if (m.status) return onStatus(m.status);
@@ -31,6 +39,7 @@ function start(onStatus) {
     waiting.delete(m.id);
     if (m.error) phrase?.reject(new Error(m.error));
     else phrase?.resolve(m.text);
+    rest();
   });
   child.on('exit', () => {
     child = null;
@@ -50,6 +59,8 @@ function transcribe(samples, onStatus = () => {}) {
   });
 }
 
+// Loads the model before the first phrase is said, so that phrase does not wait for it.
+const warm = (onStatus = () => {}) => fake() || child || start(onStatus);
 const stop = () => child?.kill();
 
-module.exports = { installed, transcribe, stop, modelDir, RATE };
+module.exports = { installed, transcribe, warm, stop, modelDir, RATE };

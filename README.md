@@ -50,6 +50,8 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | --- | --- |
 | Ctrl+Shift+N | Project dropdown |
 | Ctrl+Shift+A | All terminals at once, and back |
+| Ctrl+Shift+F | Fill the window with the current project, and back to all projects side by side |
+| Ctrl+Shift+B | Fold the sidebar away, and back |
 | Ctrl+1 to Ctrl+9 | Go to workspace |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
 | Ctrl+Alt+arrows | Move between panes |
@@ -102,9 +104,11 @@ Codex and Antigravity can use the skills saved in Claude. Each time one of them 
 
 ## Voice
 
-**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and starts Windows voice typing, the same as pressing the Windows key and H. Say the prompt, correct the words in the box, and press Enter to send it to the agent. Shift+Enter starts a new line and Esc closes the box. The box is there because Windows voice typing writes into normal text boxes, and a terminal is not one.
+**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and turns the microphone on. Say the prompt. Each phrase is written into the box about a second after you pause. Correct the words if needed, and press Enter to send them to the agent. Enter in the middle of a phrase waits for its words and sends them too. Shift+Enter starts a new line, Esc closes the box, and the round microphone button stops and starts the listening.
 
-Windows asks once to turn on online speech recognition. Claude Code also has its own dictation: type `/voice` in a Claude pane, then hold Space.
+The words are written on your own computer by [Whisper](https://github.com/openai/whisper), through [Transformers.js](https://github.com/huggingface/transformers.js). No sound leaves the computer and no account is needed. The model, `onnx-community/whisper-small.en`, understands English only. It is downloaded once from Hugging Face into `.cmux-win\speech` in your user folder, about 240 MB. On a Ryzen 7 7735HS it writes 13 seconds of speech in 2 seconds, on the processor alone. Ten minutes after the last phrase the model leaves memory, and the next Speak loads it again in a few seconds.
+
+Only the app's own window may open the microphone. A page in a browser pane gets neither microphone nor camera. Without the `@huggingface/transformers` package the box starts Windows voice typing instead, the same as pressing the Windows key and H. Claude Code also has its own dictation: type `/voice` in a Claude pane, then hold Space.
 
 ## Not included
 

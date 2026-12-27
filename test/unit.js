@@ -34,6 +34,9 @@ test('the microphone is cut into phrases at the pauses', () => {
   assert.equal(cut.flush(), null);
   // Speech without a pause is cut at 20 seconds, so the recognizer never gets more than it can take.
   assert.equal(feed(0.2, 21).length, 1);
+  assert.equal(Lib.spokenWords(' Add four holes. [BLANK_AUDIO] '), 'Add four holes.');
+  assert.equal(Lib.spokenWords(' (keyboard clicking)'), '');
+  assert.equal(Lib.spokenWords(' Use f(x) here.'), 'Use f(x) here.');
 });
 
 test('open projects share the window, and the arrow keys cross from one project to the next', () => {

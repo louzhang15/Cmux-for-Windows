@@ -346,6 +346,25 @@ const { start, until, sleep } = require('./driver');
     console.log('ok a recent project opens with one click, on the choice of agent');
     assert.deepEqual(app.errors, []);
     await app.close();
+
+    // The real recognizer, when its model is on this computer: a sentence said by the Windows voice comes out as its words.
+    if (!fs.existsSync(path.join(os.homedir(), '.cmux-win', 'speech', 'onnx-community', 'whisper-small.en'))) console.log('SKIPPED the real speech check: the model is not downloaded');
+    else {
+      const said = path.join(data, 'said.wav');
+      execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${said}', (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, 'Sixteen', 'Mono'))); $b = New-Object System.Speech.Synthesis.PromptBuilder; $b.AppendBreak([TimeSpan]::FromMilliseconds(600)); $b.AppendText('Add four mounting holes to the base plate.'); $b.AppendBreak([TimeSpan]::FromMilliseconds(1500)); $s.Speak($b); $s.Dispose()`]);
+      const quiet = path.join(data, 'speech-test');
+      fs.mkdirSync(quiet);
+      fs.writeFileSync(path.join(quiet, 'state.json'), JSON.stringify({ active: 0, workspaces: [{ name: 'said', cwd: quiet, tree: { id: 's1', kind: 'shell' }, focus: 's1' }] }));
+      // The real home folder, where the model is. The stand-in recognizer is off.
+      app = await start(quiet, process.env, true, ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${said}%noloop`]);
+      await until(async () => /PS [\s\S]*>/.test(await app.screen()), 'prompt');
+      await app.key('M', 10, 77);
+      const words = await until(async () => (await app.run('focusedView().box?.querySelector("textarea").value')) || '', 'the sentence written by the recognizer', 90000);
+      assert.match(words, /^Add (four|4) mounting holes to the base plate\.$/);
+      assert.deepEqual(app.errors, []);
+      await app.close();
+      console.log('ok the real recognizer writes a spoken sentence into the Speak box');
+    }
     console.log('PASS');
   } catch (err) {
     console.error(err, app.errors, app.log());

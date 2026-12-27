@@ -83,6 +83,12 @@ const Lib = {
     return cut;
   },
 
+  // The words of a phrase as the recognizer wrote them, without its names for sounds that are not speech,
+  // such as [BLANK_AUDIO] or (keyboard clicking).
+  spokenWords(text) {
+    return String(text).replace(/\[[^\]]*\]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+  },
+
   // Equal shares of the window for n projects: side by side up to three, then in rows. A short last row is stretched.
   cells(n) {
     const cols = n <= 3 ? n : Math.ceil(Math.sqrt(n));

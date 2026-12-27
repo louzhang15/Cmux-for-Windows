@@ -178,7 +178,9 @@ function compose(v) {
     written = written
       .then(() => cmux.transcribe(phrase))
       .then((words) => {
-        if (!words || !isOpen()) return;
+        if (!isOpen()) return;
+        if (ear) say('Listening. Your words appear after each pause.'); // after a note about the model's download
+        if (!words) return;
         text.value += (text.value && !/\s$/.test(text.value) ? ' ' : '') + words;
         text.scrollTop = text.scrollHeight;
       }, (err) => isOpen() && say(err.message.replace(/^Error invoking remote method [^:]+: (Error: )?/, '')))
