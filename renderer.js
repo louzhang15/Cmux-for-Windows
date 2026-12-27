@@ -21,6 +21,7 @@ const ICONS = {
   right: 'M4 5h16v14H4zM12 5v14',
   down: 'M4 5h16v14H4zM4 12h16',
   close: 'M7 7l10 10M17 7L7 17',
+  folder: 'M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
 };
 const icon = (name) => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -135,16 +136,18 @@ function compose(v) {
   cmux.voice().catch(() => (text.placeholder = 'Voice typing did not start. Press the Windows key and H, or type here. Enter sends it.'));
 }
 
-async function addWorkspace() {
+// The list of projects. With a terminal's view, the chosen folder becomes that terminal's own folder.
+async function addWorkspace(v) {
   const box = document.getElementById('projects');
   if (box.open) return box.close();
   const folders = await cmux.projects();
-  if (!folders.length) return openWorkspace(await cmux.pickFolder());
+  if (!folders.length && !v) return openWorkspace(await cmux.pickFolder());
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const choice = (label, detail, cwd) => {
     const open = async () => {
       box.close();
       const folder = await cwd();
+      if (v) return folder && moveTerminal(v, folder);
       // A project that is already open is shown, so one project is one workspace.
       const ws = folder && workspaces.find((w) => same(w.cwd, folder));
       if (ws) showWorkspace(ws);
@@ -154,10 +157,32 @@ async function addWorkspace() {
   };
   box.replaceChildren(
     searchBox(box, 'Search projects'),
-    ...folders.map((cwd) => choice(folderName(cwd) + (workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd)),
+    ...folders.map((cwd) => choice(folderName(cwd) + (!v && workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd)),
     choice('Other folder', 'Any folder on this computer', cmux.pickFolder)
   );
   if (!box.open) box.showModal();
+}
+
+// Starts a pane's program again, in place. `cont` asks the agent to go on with its conversation.
+function restart(v, cont) {
+  const { pane, ws } = v;
+  destroyView(v);
+  const next = createView(ws, pane);
+  next.cont = cont;
+  layout();
+  fill(next);
+  focusPane(pane.id);
+}
+
+// Moves one terminal to another project folder. Its agent starts fresh there, because a conversation belongs to its folder.
+function moveTerminal(v, folder) {
+  const { pane } = v;
+  if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[pane.kind]} is still working. Restart it in ${folderName(folder)}?`)) return;
+  pane.cwd = folder;
+  delete pane.sessionId;
+  delete pane.resume;
+  delete pane.used;
+  restart(v, false);
 }
 
 function showWorkspace(ws) {
@@ -638,7 +663,7 @@ function model(v) {
 
 // Opens a model file beside the pane whose output named it.
 function openModel(v, text) {
-  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${v.ws.cwd}\\${text}`;
+  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${v.pane.cwd || v.ws.cwd}\\${text}`;
   const pane = { ...newPane(), kind: 'model', file };
   v.ws.tree = Lib.split(v.ws.tree, v.pane.id, 'row', pane);
   v.ws.focus = pane.id;
@@ -719,8 +744,12 @@ function terminal(v) {
   v.el.querySelector('.status').after(speak);
   if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
   if (agent) modelPicker(v);
+  const folder = pane.cwd || ws.cwd;
+  const where = el('button', { className: 'where', title: `${folder}\nChoose another project for this terminal`, onclick: () => addWorkspace(v) }, icon('folder'), el('span', { textContent: folderName(folder) }));
+  where.setAttribute('aria-label', `Project of this terminal: ${folderName(folder)}. Choose another`);
+  v.el.querySelector('.title').after(where);
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, cont: v.cont, model: pane.model, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, cont: v.cont, model: pane.model, fullAccess, cwd: pane.cwd || ws.cwd, cols: term.cols, rows: term.rows })
     .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
 }
 
@@ -745,12 +774,7 @@ function modelPicker(v) {
     }
     if (pick.value) pane.model = pick.value;
     else delete pane.model;
-    destroyView(v);
-    const next = createView(ws, pane);
-    next.cont = !!pane.used; // shortcut: Codex and Antigravity go on with the folder's newest conversation, which is another pane's if two share a folder.
-    layout();
-    fill(next);
-    focusPane(pane.id);
+    restart(v, !!pane.used); // shortcut: Codex and Antigravity go on with the folder's newest conversation, which is another pane's if two share a folder.
   };
   v.el.querySelector('.title').after(pick);
 }
@@ -774,7 +798,7 @@ function appShortcut(e) {
   // e.key follows the keyboard layout, and lower case makes Caps Lock irrelevant.
   const key = e.key.toLowerCase();
   if (e.ctrlKey && e.shiftKey && !e.altKey) {
-    if (key === 'n') return addWorkspace;
+    if (key === 'n') return () => addWorkspace();
     if (key === 'u') return nextUnread;
     if (key === 'a') return toggleOverview;
     if (!active) return;
@@ -861,7 +885,7 @@ window.addEventListener('focus', () => {
   if (v) markRead(v);
 });
 window.addEventListener('beforeunload', saveNow);
-document.getElementById('new-workspace').onclick = addWorkspace;
+document.getElementById('new-workspace').onclick = () => addWorkspace(); // Without the click event, which addWorkspace would take for a terminal.
 document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('overview').onclick = toggleOverview;
 document.getElementById('skills-button').onclick = showSkills;

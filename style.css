@@ -74,6 +74,8 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
 .pane > header button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: var(--dim); font-size: 12px; }
 .pane > header button:hover:enabled { color: var(--text); }
 .title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.pane > header .where { flex: 0 1 auto; min-width: 30px; max-width: 170px; color: var(--text); border-color: var(--rule); }
+.where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-kind]::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 2px; background: #66717f; }
 [data-kind="claude"]::before { background: var(--claude); }
 [data-kind="codex"]::before { background: var(--codex); }
