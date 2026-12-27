@@ -27,7 +27,10 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - Each workspace is one project folder. The sidebar shows its git branch, agent status and latest message.
 - The sidebar lists the TCP ports that a workspace's panes listen on, such as a dev server's 5173. The list updates every 15 seconds.
 - The sidebar links the pull request of the workspace's branch, with its state. This needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
-- Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell or a web browser.
+- Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
+- **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
+- While one project is zoomed in, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
+- Each agent pane has a model list in its title bar. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
 
@@ -36,6 +39,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | Key | Action |
 | --- | --- |
 | Ctrl+Shift+N | Project dropdown |
+| Ctrl+Shift+A | All terminals at once, and back |
 | Ctrl+1 to Ctrl+9 | Go to workspace |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
 | Ctrl+Alt+arrows | Move between panes |
@@ -69,9 +73,9 @@ Agents that are already running keep the access they started with.
 
 ## 3D models
 
-The pane choice **3D model** (key 9) draws a model file of the project: STEP, STL, 3MF, OBJ or GLB. The newest file is shown first, and the list at the top of the pane switches files. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
+An agent that starts in a project with model files gets a **3D model** pane beside it. The pane draws the newest STEP, STL, 3MF, OBJ or GLB file of the project, so it shows what the agent just made. The list at the top of the pane pins one file instead. Closing the pane keeps it closed for that project, and the pane choice **3D model** (key 9) opens it again. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
 
-When an agent writes the file again, the pane draws the new version and keeps the view. A model file name in an agent's output is a link, and a click opens that model beside the pane.
+When an agent writes the file again, the pane draws the new version and keeps the view. A 17 MB STEP file takes about 14 seconds to draw, and the app stays usable meanwhile. A model file name in an agent's output is a link, and a click opens that model beside the pane.
 
 ## Skills
 

@@ -9,6 +9,7 @@ const pty = require('node-pty');
 const { shareSkills } = require('./skills');
 const { knownProjects } = require('./projects');
 const models = require('./models');
+const { agentModels } = require('./agentModels');
 const Lib = require('./lib');
 const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
@@ -18,7 +19,8 @@ const AGENTS = {
     commands: ['claude'],
     install: 'npm install -g @anthropic-ai/claude-code',
     // --resume without an id opens Claude's own list of the folder's sessions.
-    args: (sessionId, resume) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : resume ? ' --resume' : ''}`,
+    args: ({ sessionId, resume, model }) =>
+      `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : resume ? ' --resume' : ''}${withModel('--model', model)}`,
     fullAccess: '--dangerously-skip-permissions',
     // Codex and Antigravity open their own sign-in screen. Claude only prints "Not logged in" in small type.
     signedIn: 'auth status',
@@ -29,8 +31,9 @@ const AGENTS = {
     commands: ['codex'],
     install: 'npm install -g @openai/codex',
     // Codex only notifies unfocused terminals by default. This app decides that itself.
-    args: (_id, resume) =>
-      `${resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always`,
+    // "resume --last" goes on with the folder's newest session, for a pane that restarts with another model.
+    args: ({ resume, cont, model }) =>
+      `${cont ? 'resume --last ' : resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always${withModel('-m', model)}`,
     fullAccess: '--dangerously-bypass-approvals-and-sandbox',
   },
   gemini: {
@@ -40,7 +43,8 @@ const AGENTS = {
     install: 'winget install --exact --id Google.AntigravityCLI',
     // Antigravity has no flag for its session list, so the pane starts on its /resume command.
     // shortcut: not run for real, because agy's first-run consent screen is the user's to pass. Check it once they have.
-    args: (_id, resume) => (resume ? "-i '/resume'" : ''),
+    // shortcut: -c and --model are agy's flags, the retired `gemini` command gets them too.
+    args: ({ resume, cont, model }) => [cont && '-c', resume && "-i '/resume'", withModel('--model', model).trim()].filter(Boolean).join(' '),
     fullAccess: "$(if ($c.Name -like 'gemini*') { '--approval-mode=yolo' } else { '--dangerously-skip-permissions' })",
   },
 };
@@ -53,6 +57,7 @@ let hookPort;
 let quitting = false;
 
 const quote = (s) => s.replaceAll("'", "''");
+const withModel = (flag, model) => (model ? ` ${flag} '${quote(model)}'` : '');
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const hooksFile = () => path.join(app.getPath('userData'), 'claude-hooks.json');
 const send = (channel, ...args) => win && !win.isDestroyed() && win.webContents.send(channel, ...args);
@@ -102,7 +107,7 @@ function startHookServer() {
 }
 
 // The agent is part of the shell's own command line. Typing it into a starting shell loses characters.
-function agentScript(name, sessionId, fullAccess, resume) {
+function agentScript(name, fullAccess, how) {
   const a = AGENTS[name];
   const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
   const signIn = `& $c ${a.signedIn} *> $null`;
@@ -114,17 +119,18 @@ function agentScript(name, sessionId, fullAccess, resume) {
     // Panes that start together share one sign-in: the first runs it, the others wait and then check again.
     a.signIn &&
       `if ($c) { ${signIn}; if ($LASTEXITCODE) { $m = New-Object Threading.Mutex($false, 'cmux-win-sign-in'); try { while (!$m.WaitOne(500)) {} } catch {}; try { ${signIn}; if ($LASTEXITCODE) { & $c ${a.signIn} } } finally { $m.ReleaseMutex() } } }`,
-    `if ($c) { & $c ${a.args(sessionId, resume)} ${fullAccess ? a.fullAccess : ''} }`,
+    `if ($c) { & $c ${a.args(how)} ${fullAccess ? a.fullAccess : ''} }`,
     `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
   ]
     .filter(Boolean)
     .join('; ');
 }
 
-function spawnPane({ id, agent, sessionId, resume, fullAccess, cwd, cols, rows }) {
+function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd, cols, rows }) {
   if (ptys.has(id)) return;
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
+  if (model && !/^[\w.:[\]-]{1,80}$/.test(model)) model = null; // It becomes part of a command line.
   if (agent && agent !== 'claude') {
     try {
       shareSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA });
@@ -134,7 +140,7 @@ function spawnPane({ id, agent, sessionId, resume, fullAccess, cwd, cols, rows }
     }
   }
   const args = ['-NoLogo', '-NoExit'];
-  if (agent) args.push('-Command', agentScript(agent, sessionId, fullAccess === true, resume === true));
+  if (agent) args.push('-Command', agentScript(agent, fullAccess === true, { sessionId, resume: resume === true, cont: cont === true, model }));
   const p = pty.spawn('powershell.exe', args, {
     name: 'xterm-256color',
     cols,
@@ -153,13 +159,15 @@ function spawnPane({ id, agent, sessionId, resume, fullAccess, cwd, cols, rows }
     if (pane.unread > HIGH_WATER) p.pause();
   };
   p.onData((data) => {
+    if (pane.dead) return;
     pane.buffer += data;
     pane.timer ??= setTimeout(flush, 8);
   });
   p.onExit(() => {
     clearTimeout(pane.timer);
+    if (pane.dead) return;
     if (pane.buffer) flush();
-    if (ptys.get(id) === pane) ptys.delete(id);
+    ptys.delete(id);
     send('pty:exit', id);
   });
 }
@@ -167,6 +175,7 @@ function spawnPane({ id, agent, sessionId, resume, fullAccess, cwd, cols, rows }
 function killPane(id) {
   const pane = ptys.get(id);
   ptys.delete(id);
+  if (pane) pane.dead = true; // A pane restarted under the same id must not get this one's last output.
   try {
     pane?.pty.kill();
   } catch {
@@ -249,6 +258,7 @@ ipcMain.handle('pr', (_e, cwd, branch) => {
   });
 });
 ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
+ipcMain.handle('agent-models', (_e, agent) => agentModels(agent, os.homedir()));
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));
 ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
 ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts));

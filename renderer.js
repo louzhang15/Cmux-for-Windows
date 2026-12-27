@@ -7,6 +7,7 @@ const views = new Map(); // pane id -> {pane, ws, el, term, fit, state, message,
 let workspaces = [];
 let active = null;
 let fullAccess = false;
+let overview = false; // Every terminal at once, small. A click zooms one in.
 let env;
 
 const el = (tag, props = {}, ...children) => {
@@ -30,7 +31,7 @@ function saveNow() {
   cmux.save({
     active: workspaces.indexOf(active),
     fullAccess,
-    workspaces: workspaces.map(({ name, cwd, tree, focus }) => ({ name, cwd, tree, focus })),
+    workspaces: workspaces.map(({ name, cwd, tree, focus, noModel }) => ({ name, cwd, tree, focus, noModel })),
   });
 }
 
@@ -81,11 +82,27 @@ async function addWorkspace() {
 
 function showWorkspace(ws) {
   active = ws;
+  overview = false;
   const fresh = (ws ? Lib.leaves(ws.tree) : []).filter((pane) => !views.has(pane.id)).map((pane) => createView(ws, pane));
   layout();
   fresh.forEach(fill); // After layout, so a terminal starts at its real size and is not resized mid-output.
   if (ws) focusPane(ws.focus);
   refreshWorkspaces();
+  if (ws) autoModel(ws).then((added) => added && ws === active && !overview && showWorkspace(ws));
+}
+
+// A project with 3D model files gets a 3D model pane beside its agent. Closing that pane keeps it closed.
+async function autoModel(ws) {
+  const beside = () => {
+    const leaves = Lib.leaves(ws.tree);
+    if (ws.noModel || leaves.some((p) => p.kind === 'model')) return null;
+    return leaves.find((p) => p.id === ws.focus && AGENTS.includes(p.kind)) || leaves.find((p) => AGENTS.includes(p.kind));
+  };
+  if (!beside() || !(await cmux.models(ws.cwd)).length) return false;
+  const pane = beside(); // Asked again, because the layout can change while the folder is read.
+  if (!pane) return false;
+  ws.tree = Lib.split(ws.tree, pane.id, 'row', { ...newPane(), kind: 'model' });
+  return true;
 }
 
 function closeWorkspace(ws) {
@@ -174,22 +191,96 @@ function renderFullAccess() {
 
 function layout() {
   document.getElementById('new-workspace').textContent = `${active ? active.name : 'Choose a project'} \u25BE`;
-  stage.querySelectorAll('.bar, .empty').forEach((n) => n.remove());
-  const visible = new Set();
-  if (active) {
-    const { panes, bars } = Lib.rects(active.tree);
-    for (const r of panes) {
-      visible.add(r.id);
-      Object.assign(views.get(r.id).el.style, {
-        left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%',
-      });
-    }
-    for (const b of bars) stage.append(createBar(b));
-  } else {
-    stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left.' }));
+  document.getElementById('overview').setAttribute('aria-pressed', overview);
+  const strip = document.getElementById('strip');
+  const old = [...stage.querySelectorAll('.bar, .empty, .overview')];
+  const main = active && !overview ? Lib.rects(active.tree) : { panes: [], bars: [] };
+  const inMain = new Set(main.panes.map((r) => r.id));
+  // A terminal that leaves the main area keeps its size, so its agent is not asked to redraw.
+  for (const v of views.values()) {
+    if (inMain.has(v.pane.id) || v.el.parentNode !== stage || !v.placed) continue;
+    const box = v.el.getBoundingClientRect();
+    if (box.width > 40 && box.height > 40) v.full = { w: box.width, h: box.height };
   }
-  for (const [id, v] of views) v.el.classList.toggle('hidden', !visible.has(id));
+  // Terminals outside the main area are shown small: all of them in the overview, the other projects' in the strip.
+  const small = [...views.values()].filter((v) => v.term && v.full && !inMain.has(v.pane.id));
+  for (const r of main.panes) {
+    const v = views.get(r.id);
+    if (!v) continue; // A pane whose view is being replaced.
+    if (v.el.parentNode !== stage) stage.append(v.el);
+    v.placed = true;
+    Object.assign(v.el.style, {
+      left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%', transform: '',
+    });
+  }
+  for (const b of main.bars) stage.append(createBar(b));
+  if (overview) {
+    strip.hidden = true;
+    const idle = workspaces.filter((ws) => !small.some((v) => v.ws === ws));
+    const { width, height } = stage.getBoundingClientRect();
+    const sizes = [...small.map((v) => v.full), ...idle.map(() => ({ w: 800, h: 500 }))];
+    const { cellW, cellH } = Lib.grid(sizes, width - 20, height - 20, 10, 26);
+    const scale = ({ w, h }) => Math.min(1, cellW / w, (cellH - 26) / h);
+    const tiles = [
+      ...small.map((v) => thumb(v, scale(v.full))),
+      ...idle.map((ws) => {
+        const k = scale({ w: 800, h: 500 });
+        const t = el('button', { className: 'thumb off', onclick: () => showWorkspace(ws) }, el('b', { textContent: ws.name }), 'Not started yet. Click to open.');
+        Object.assign(t.style, { width: 800 * k + 'px', height: 500 * k + 26 + 'px' });
+        return t;
+      }),
+    ];
+    stage.append(el('div', { className: 'overview' }, ...(tiles.length ? tiles : [el('div', { className: 'empty', textContent: 'No project is open yet.' })])));
+  } else {
+    const tiles = small.map((v) => thumb(v, 214 / v.full.w));
+    // Left alone when nothing changed, because taking a terminal out of the page and back resets its scroll position.
+    if (tiles.length !== strip.children.length || tiles.some((t, i) => t !== strip.children[i])) strip.replaceChildren(...tiles);
+    strip.hidden = !small.length;
+    if (!active) stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left.' }));
+  }
+  old.forEach((n) => n.remove());
+  for (const [id, v] of views) v.el.classList.toggle('hidden', !inMain.has(id) && !small.includes(v));
   save();
+}
+
+// A small live copy of a terminal. A click zooms it in.
+function thumb(v, k) {
+  if (!v.thumb) {
+    v.thumb = el('div', { className: 'thumb', tabIndex: 0, onclick: () => zoom(v) },
+      el('div', { className: 'cap' }, el('b', {}), el('span', {}), el('span', { className: 'status' })),
+      el('div', { className: 'mini', inert: true }));
+    v.thumb.setAttribute('role', 'button');
+    v.thumb.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && zoom(v);
+  }
+  const mini = v.thumb.lastChild;
+  if (v.el.parentNode !== mini) mini.append(v.el);
+  const { w, h } = v.full;
+  Object.assign(v.el.style, { left: '0', top: '0', width: w + 'px', height: h + 'px', transform: `scale(${k})` });
+  Object.assign(mini.style, { width: w * k + 'px', height: h * k + 'px' });
+  caption(v);
+  return v.thumb;
+}
+
+function caption(v) {
+  const [name, kind, status] = v.thumb.firstChild.children;
+  name.textContent = v.ws.name;
+  kind.textContent = LABELS[v.pane.kind];
+  status.textContent = STATES[v.state] || '';
+  status.dataset.state = v.state || '';
+  v.thumb.classList.toggle('unread', !!v.unread);
+  v.thumb.setAttribute('aria-label', `Zoom in on ${LABELS[v.pane.kind]} in ${v.ws.name}`);
+}
+
+function zoom(v) {
+  v.ws.focus = v.pane.id;
+  showWorkspace(v.ws);
+}
+
+function toggleOverview() {
+  overview = !overview;
+  layout();
+  if (overview) stage.querySelector('.thumb')?.focus();
+  else if (active) focusPane(active.focus);
 }
 
 function createBar({ node, dir, x, y, area }) {
@@ -228,6 +319,7 @@ function splitPane(id, dir) {
 function closePane(id) {
   const v = views.get(id);
   if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[v.pane.kind]} is still working. Stop it?`)) return;
+  if (v.pane.kind === 'model') v.ws.noModel = true;
   destroyView(v);
   v.ws.tree = Lib.remove(v.ws.tree, id) || newPane();
   v.ws.focus = Lib.leaves(v.ws.tree)[0].id;
@@ -237,9 +329,10 @@ function closePane(id) {
 function focusPane(id) {
   const v = views.get(id);
   v.ws.focus = id;
-  if (v.ws !== active) return showWorkspace(v.ws);
+  if (v.ws !== active || overview) return showWorkspace(v.ws);
   for (const other of views.values()) other.el.classList.toggle('focused', other === v);
-  (v.term || v.el.querySelector('.chooser button, .browser input'))?.focus();
+  // A control of this pane that was just clicked, such as its model list, keeps the focus.
+  if (!v.el.contains(document.activeElement)) (v.term || v.el.querySelector('.chooser button, .browser input'))?.focus();
   markRead(v);
   save();
 }
@@ -264,6 +357,7 @@ function renderStatus(v) {
   s.dataset.state = v.state || '';
   s.title = v.message || '';
   v.el.classList.toggle('unread', !!v.unread);
+  if (v.thumb) caption(v);
   renderSidebar();
 }
 
@@ -326,6 +420,7 @@ function destroyView(v) {
     v.term.dispose();
   }
   v.el.remove();
+  v.thumb?.remove();
 }
 
 function chooser(v) {
@@ -333,15 +428,15 @@ function chooser(v) {
   const { model, ...first } = LABELS; // The 3D model choice is last, so the older number keys stay as they were.
   const labels = { ...first, ...Object.fromEntries(AGENTS.map((a) => [`${a}:resume`, `${LABELS[a]}: earlier session`])), model };
   const kinds = Object.keys(labels);
-  const start = (choice) => {
+  const start = async (choice) => {
+    if (v.pane.kind !== 'choose') return; // A second key press while the first choice is starting.
     const [kind, resume] = choice.split(':');
     if (resume) v.pane.resume = true;
     v.pane.kind = kind;
+    v.ws.focus = v.pane.id;
+    await autoModel(v.ws); // Before the agent starts, so its terminal is not resized mid-output.
     destroyView(v);
-    const next = createView(v.ws, v.pane);
-    layout();
-    fill(next);
-    focusPane(v.pane.id);
+    showWorkspace(v.ws);
   };
   const box = el('div', { className: 'chooser' },
     ...kinds.map((k, i) => el('button', { onclick: () => start(k) }, labels[k], el('kbd', { textContent: i + 1 }))));
@@ -384,7 +479,7 @@ function browser(v) {
   v.body.append(el('div', { className: 'browser' }, form, web));
 }
 
-// Shows a 3D model file of the project, and shows it again when an agent changes the file.
+// Shows a 3D model of the project. With no file picked it follows the newest one, so it shows what an agent just made.
 function model(v) {
   const { pane, ws } = v;
   const status = v.el.querySelector('.status');
@@ -392,50 +487,50 @@ function model(v) {
   select.setAttribute('aria-label', '3D model file');
   const frame = el('iframe', { src: 'viewer.html', title: '3D model' });
   let ready = false;
-  let changed = 0;
-  const load = async (keepView) => {
-    if (!ready || !pane.file) return;
+  let shown = { file: '', changed: 0 }; // what the viewer was last given
+  const refresh = async () => {
+    const files = await cmux.models(ws.cwd);
+    if (document.activeElement !== select) {
+      const pinned = pane.file && !files.some((f) => f.file === pane.file) ? [{ file: pane.file, name: pane.file }] : [];
+      select.replaceChildren(
+        el('option', { value: '', textContent: files[0] ? `Newest: ${files[0].name}` : 'Newest model', selected: !pane.file }),
+        ...[...pinned, ...files].map((f) => el('option', { value: f.file, textContent: f.name, selected: f.file === pane.file })));
+    }
+    const file = pane.file || files[0]?.file;
+    if (!file) return (status.textContent = 'No 3D model files in this project yet');
+    const changed = pane.file ? await cmux.modelChanged(file) : files[0].changed;
+    if (!ready || (file === shown.file && changed === shown.changed)) return;
     try {
-      const { data, changed: at } = await cmux.readModel(pane.file);
-      changed = at;
-      frame.contentWindow.postMessage({ name: pane.file, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), keepView }, '*');
+      const keepView = file === shown.file;
+      const { data, changed: at } = await cmux.readModel(file);
+      shown = { file, changed: at };
+      frame.contentWindow.postMessage({ name: file, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), keepView }, '*');
     } catch (err) {
       status.textContent = err.message;
     }
   };
-  const list = async () => {
-    const files = await cmux.models(ws.cwd);
-    if (!pane.file && files[0]) pane.file = files[0].file;
-    const shown = files.some((f) => f.file === pane.file) || !pane.file ? files : [{ file: pane.file, name: pane.file }, ...files];
-    select.replaceChildren(...shown.map((f) => el('option', { value: f.file, textContent: f.name, selected: f.file === pane.file })));
-    if (!shown.length) status.textContent = 'No 3D model files in this project yet';
-  };
   select.onchange = () => {
-    pane.file = select.value;
+    if (select.value) pane.file = select.value;
+    else delete pane.file;
     save();
-    load();
+    select.blur();
+    refresh();
   };
   v.onMessage = (e) => {
     if (e.source !== frame.contentWindow) return;
     if (e.data.ready) {
       ready = true;
-      load();
-    } else if (e.data.model === pane.file) {
+      refresh();
+    } else if (e.data.model === shown.file) {
       const { error, triangles, size } = e.data;
       status.textContent = error || `${triangles.toLocaleString()} triangles, ${size.join(' \u00D7 ')}`;
     }
   };
   addEventListener('message', v.onMessage);
-  // shortcut: asks every 2 seconds instead of watching the folder, switch to fs.watch if this shows in CPU use.
-  v.poll = setInterval(async () => {
-    if (v.el.classList.contains('hidden')) return;
-    if (!pane.file) return list().then(() => load());
-    const at = await cmux.modelChanged(pane.file);
-    if (at && at !== changed) load(true);
-  }, 2000);
-  select.onfocus = list;
+  // shortcut: asks every 3 seconds instead of watching the folder, switch to fs.watch if this shows in CPU use.
+  v.poll = setInterval(() => v.el.classList.contains('hidden') || refresh(), 3000);
   v.body.append(el('div', { className: 'model' }, select, frame));
-  list().then(() => load());
+  refresh();
 }
 
 // Opens a model file beside the pane whose output named it.
@@ -481,6 +576,7 @@ function terminal(v) {
   term.onData((data) => {
     cmux.write(pane.id, data);
     if (!isAgent(v)) return;
+    if (data === '\r' && !pane.used) pane.used = true; // A restart with another model then goes on with this conversation.
     if (agent === 'claude') {
       // Claude sends no event when a turn is interrupted.
       if (data === '\x1b' && v.state === 'working') setStatus(v, { state: null });
@@ -516,9 +612,40 @@ function terminal(v) {
 
   v.running = true;
   if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
+  if (agent) modelPicker(v);
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, cont: v.cont, model: pane.model, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
     .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
+}
+
+// The agent's own model list, in the pane's title bar. Picking one restarts the agent with it.
+function modelPicker(v) {
+  const { pane, ws } = v;
+  const pick = el('select', { className: 'pick', title: 'Model' });
+  pick.setAttribute('aria-label', `${LABELS[pane.kind]} model`);
+  const options = (models) => {
+    const known = !pane.model || models.some((m) => m.id === pane.model) ? models : [{ id: pane.model, name: pane.model }, ...models];
+    pick.replaceChildren(
+      el('option', { value: '', textContent: 'Default model' }),
+      ...known.map((m) => el('option', { value: m.id, textContent: m.name, selected: m.id === pane.model })));
+  };
+  options([]);
+  cmux.agentModels(pane.kind).then(options, () => {});
+  pick.onchange = () => {
+    if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[pane.kind]} is still working. Restart it with the other model?`)) {
+      pick.value = pane.model || '';
+      return;
+    }
+    if (pick.value) pane.model = pick.value;
+    else delete pane.model;
+    destroyView(v);
+    const next = createView(ws, pane);
+    next.cont = !!pane.used; // shortcut: Codex and Antigravity go on with the folder's newest conversation, which is another pane's if two share a folder.
+    layout();
+    fill(next);
+    focusPane(pane.id);
+  };
+  v.el.querySelector('.title').after(pick);
 }
 
 // Claude Code on Windows sometimes starts with an empty full screen view, and only a resize repairs it.
@@ -542,6 +669,7 @@ function appShortcut(e) {
   if (e.ctrlKey && e.shiftKey && !e.altKey) {
     if (key === 'n') return addWorkspace;
     if (key === 'u') return nextUnread;
+    if (key === 'a') return toggleOverview;
     if (!active) return;
     if (key === 'd') return () => splitPane(active.focus, 'row');
     if (key === 'e') return () => splitPane(active.focus, 'col');
@@ -627,6 +755,8 @@ window.addEventListener('focus', () => {
 window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = addWorkspace;
 document.getElementById('next-unread').onclick = nextUnread;
+document.getElementById('overview').onclick = toggleOverview;
+new ResizeObserver(() => overview && layout()).observe(stage); // The tiles are sized to the window.
 document.getElementById('full-access').onclick = toggleFullAccess;
 setInterval(refreshWorkspaces, 15000);
 

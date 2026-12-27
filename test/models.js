@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { listModels, readModel, changedAt } = require('../models');
 
-test('model files are listed newest first, and only model files are read', () => {
+test('model files are listed newest first, and only model files are read', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-models-'));
   fs.mkdirSync(path.join(root, 'cad', 'node_modules'), { recursive: true });
   const put = (name, age) => {
@@ -19,7 +19,7 @@ test('model files are listed newest first, and only model files are read', () =>
   const part = put(path.join('cad', 'part.step'), 5);
   put(path.join('cad', 'node_modules', 'hidden.stl'), 1);
   put('notes.txt', 1);
-  assert.deepEqual(listModels(root).map((m) => m.name), [path.join('cad', 'part.step'), 'old.STL']);
+  assert.deepEqual((await listModels(root)).map((m) => m.name), [path.join('cad', 'part.step'), 'old.STL']);
   assert.equal(readModel(part).data.toString(), 'solid x\nendsolid x\n');
   assert.ok(changedAt(part) > 0);
   assert.throws(() => readModel(path.join(root, 'notes.txt')), /Not a 3D model/);

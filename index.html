@@ -11,10 +11,12 @@
     <nav id="sidebar" aria-label="Workspaces">
       <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
       <ul id="workspaces"></ul>
+      <button id="overview" title="Every terminal at once (Ctrl+Shift+A)" aria-pressed="false">All terminals</button>
       <button id="full-access"></button>
       <button id="next-unread" title="Ctrl+Shift+U" disabled>Next waiting agent</button>
     </nav>
     <main id="stage"></main>
+    <aside id="strip" aria-label="Other terminals" hidden></aside>
     <dialog id="projects" aria-label="Open a project"></dialog>
     <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>

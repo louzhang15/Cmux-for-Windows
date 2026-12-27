@@ -107,6 +107,20 @@ const Lib = {
     return [...new Set(listeners.filter(([, pid]) => mine.has(pid)).map(([port]) => port))].sort((a, b) => a - b);
   },
 
+  // Columns and cell size at which tiles of the given sizes are largest and all fit an area without scrolling.
+  // extra is the height a tile needs besides its picture.
+  grid(sizes, width, height, gap, extra) {
+    let best = { cols: 1, cellW: width, cellH: height, scale: 0 };
+    for (let cols = 1; cols <= sizes.length; cols++) {
+      const rows = Math.ceil(sizes.length / cols);
+      const cellW = (width - gap * (cols - 1)) / cols;
+      const cellH = (height - gap * (rows - 1)) / rows;
+      const scale = Math.min(...sizes.map((s) => Math.min(cellW / s.w, (cellH - extra) / s.h)));
+      if (scale > best.scale) best = { cols, cellW, cellH, scale };
+    }
+    return best;
+  },
+
   // A path without spaces that ends in a 3D model type.
   MODEL_PATH: /(?:[A-Za-z]:)?[^\s"'`<>|*?()\[\]]+\.(?:stl|3mf|step|stp|obj|glb|gltf)\b/gi,
 

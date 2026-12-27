@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('cmux', {
   pickFolder: invoke('pick-folder'),
   projects: invoke('projects'),
   models: invoke('models:list'),
+  agentModels: invoke('agent-models'),
   readModel: invoke('models:read'),
   modelChanged: invoke('models:changed'),
   branch: invoke('branch'),

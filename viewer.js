@@ -26,11 +26,17 @@ new ResizeObserver(() => {
 }).observe(document.body);
 
 const plain = () => new THREE.MeshStandardMaterial({ color: 0x9fb4cc, metalness: 0.1, roughness: 0.6, side: THREE.DoubleSide });
-let occt; // The STEP reader is 7 MB, so it loads at the first STEP file.
+let reading; // the worker that is reading a STEP file
 
+// A large STEP file takes over ten seconds to read. In a worker the app's window keeps reacting meanwhile.
 async function step(data) {
-  occt ||= await occtimportjs({ locateFile: (f) => `node_modules/occt-import-js/dist/${f}` });
-  const r = occt.ReadStepFile(new Uint8Array(data), null);
+  reading?.terminate(); // A newer file replaces one that is still being read.
+  const worker = (reading = new Worker('node_modules/occt-import-js/dist/occt-import-js-worker.js'));
+  const r = await new Promise((resolve, reject) => {
+    worker.onmessage = (e) => resolve(e.data);
+    worker.onerror = (e) => reject(new Error(e.message || 'The STEP reader could not start.'));
+    worker.postMessage({ format: 'step', buffer: new Uint8Array(data), params: null });
+  }).finally(() => worker.terminate()); // Ended each time, which also frees the memory a large file took.
   if (!r.success) throw new Error('This STEP file could not be read.');
   const group = new THREE.Group();
   for (const m of r.meshes) {
@@ -58,9 +64,12 @@ const READERS = {
 const Z_UP = ['stl', '3mf', 'step', 'stp']; // CAD and printing files point Z up, the screen points Y up.
 
 let shown;
+let latest = 0;
 async function show({ name, data, keepView }) {
   const ext = name.split('.').pop().toLowerCase();
+  const mine = ++latest;
   const model = await READERS[ext](data);
+  if (mine !== latest) return null; // A newer file was asked for while this one was read.
   if (Z_UP.includes(ext)) model.rotation.x = -Math.PI / 2;
   let triangles = 0;
   model.traverse((o) => {
@@ -92,7 +101,8 @@ async function show({ name, data, keepView }) {
 addEventListener('message', async (e) => {
   if (e.source !== parent) return;
   try {
-    parent.postMessage({ model: e.data.name, ...(await show(e.data)) }, '*');
+    const result = await show(e.data);
+    if (result) parent.postMessage({ model: e.data.name, ...result }, '*');
   } catch (err) {
     parent.postMessage({ model: e.data.name, error: String(err.message || err) }, '*');
   }

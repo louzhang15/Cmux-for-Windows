@@ -37,6 +37,8 @@ const { start, until, sleep } = require('./driver');
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [project]: {} } }));
   fs.mkdirSync(saved, { recursive: true });
+  fs.mkdirSync(path.join(home, '.codex'));
+  fs.writeFileSync(path.join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list', priority: 1 }] }));
   fs.writeFileSync(path.join(saved, 'SKILL.md'), 'x');
   const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}`, USERPROFILE: home, LOCALAPPDATA: path.join(data, 'local'), APPDATA: path.join(data, 'roaming') };
   // The app adds itself to the Start menu of this stand-in profile.
@@ -67,6 +69,20 @@ const { start, until, sleep } = require('./driver');
     assert.equal(args, `"${root}"`);
     assert.equal(icon, `${path.join(root, 'icon.ico')},0`);
     console.log('ok the Start menu entry starts this app, with its icon');
+
+    // The other project's terminal is shown small at the side, and a click zooms it in at its old size.
+    const cols = await app.run('views.get("p1").term.cols');
+    await app.run('showWorkspace(workspaces[1])');
+    await until(() => app.run('document.querySelectorAll("#strip .thumb").length === 1 && !document.getElementById("strip").hidden'), 'strip with the other terminal');
+    assert.equal(await app.run('[...document.querySelector("#strip .cap").children].map((c) => c.textContent).join("|")'), 'one|Terminal|');
+    await app.run('document.getElementById("overview").click()');
+    assert.equal(await app.run('document.querySelectorAll(".overview .thumb").length'), 2); // the terminal, and project two, which has none
+    assert.equal(await app.run('document.querySelector(".overview .thumb.off b").textContent'), 'two');
+    await app.run('document.querySelector(".overview .thumb").click()');
+    await until(() => app.run('active.name === "one" && !document.querySelector(".overview") && document.getElementById("strip").hidden && views.get("p1").el.parentNode === stage'), 'zoomed in');
+    await sleep(300);
+    assert.equal(await app.run('views.get("p1").term.cols'), cols);
+    console.log('ok all terminals are shown at once, and a click zooms one in');
 
     await line('echo ("a" + "b" * 3)');
     await has('abbb');
@@ -122,8 +138,9 @@ const { start, until, sleep } = require('./driver');
     await has('my project>');
     console.log('ok layout and session survive a restart');
 
-    const launch = async (digit, shown = /ARGS (.*) END/) => {
+    const launch = async (digit, shown = /ARGS (.*) END/, model) => {
       await app.key('D', 10, 68);
+      if (model) await app.run(`focusedView().pane.model = ${JSON.stringify(model)}`);
       await app.key(String(digit), 0, 48 + digit);
       const [, args] = await until(async () => (await app.screen()).replace(/\n/g, '').match(shown), `agent ${digit}`);
       const title = await app.run('focusedView().el.querySelector(".title").textContent');
@@ -154,16 +171,52 @@ const { start, until, sleep } = require('./driver');
     // One triangle, 10 wide, 20 deep and 0 high.
     const stl = path.join(project, 'part.stl');
     fs.writeFileSync(stl, 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 0\nendloop\nendfacet\nendsolid t\n');
-    await app.run('showWorkspace(workspaces[0]); splitPane(active.focus, "row")');
-    await app.key('9', 0, 57);
-    const modelStatus = () => app.run('focusedView().el.querySelector(".status").textContent');
-    await until(async () => (await modelStatus()) === '1 triangles, 10 \u00D7 20 \u00D7 0', '3D model drawn', 30000);
-    assert.equal(await app.run('focusedView().el.querySelector("select").selectedOptions[0].textContent'), 'part.stl');
+    // An agent that starts in a project with a model file gets the 3D model pane beside it.
+    await app.run('showWorkspace(workspaces[0])');
+    const modelPanes = () => app.run('Lib.leaves(active.tree).filter((p) => p.kind === "model").length');
+    const modelView = '[...views.values()].find((v) => v.pane.kind === "model")';
+    const modelStatus = () => app.run(`${modelView}?.el.querySelector(".status").textContent`);
+    await app.key('D', 10, 68);
+    await app.key('2', 0, 50);
+    await until(async () => (await modelStatus()) === '1 triangles, 10 \u00D7 20 \u00D7 0', '3D model drawn beside the agent', 30000);
+    assert.equal(await modelPanes(), 1);
+    assert.equal(await app.run('focusedView().pane.kind'), 'codex');
+    assert.equal(await app.run(`${modelView}.el.querySelector("select").selectedOptions[0].textContent`), 'Newest: part.stl');
     fs.writeFileSync(stl, fs.readFileSync(stl, 'utf8').replace('vertex 10 0 0', 'vertex 30 0 0'));
     await until(async () => (await modelStatus()) === '1 triangles, 30 \u00D7 20 \u00D7 0', 'changed model drawn again');
+    // A newer file takes over, because the pane follows the newest model.
+    fs.writeFileSync(path.join(project, 'next.stl'), fs.readFileSync(stl, 'utf8').replace('vertex 30 0 0', 'vertex 40 0 0'));
+    await until(async () => (await modelStatus()) === '1 triangles, 40 \u00D7 20 \u00D7 0', 'newest model drawn');
     assert.deepEqual(await app.run('"made cad/arm.step and C:\\\\out\\\\b.STL, not notes.txt".match(Lib.MODEL_PATH)'), ['cad/arm.step', 'C:\\out\\b.STL']);
-    await app.run('closePane(active.focus)');
-    console.log('ok a 3D model of the project is drawn, and drawn again when the file changes');
+    // Closing the model pane keeps it closed for this project.
+    await app.run(`closePane(${modelView}.pane.id)`);
+    await app.key('D', 10, 68);
+    await app.key('3', 0, 51);
+    await until(async () => /ARGS .*END/.test((await app.screen()).replace(/\n/g, '')), 'second agent');
+    assert.equal(await modelPanes(), 0);
+    await app.key('W', 10, 87);
+    // The agent's model list is in its title bar. Picking a model restarts the agent with it.
+    await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind === "codex").id)');
+    await until(() => app.run('focusedView().pane.kind === "codex" && focusedView().el.querySelectorAll(".pick option").length === 2'), 'Codex model list');
+    assert.equal(await app.run('focusedView().el.querySelector(".pick").options[1].textContent'), 'GPT Test');
+    // A click on the list of a pane that is not the focused one must leave the list open, so it keeps the focus.
+    await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind !== "codex").id)');
+    assert.equal(await app.run('(() => { const v = [...views.values()].find((v) => v.pane.kind === "codex"); const p = v.el.querySelector(".pick"); p.focus(); return document.activeElement === p && active.focus === v.pane.id; })()'), true);
+    const pickModel = (value) => app.run(`(() => { const p = focusedView().el.querySelector(".pick"); p.value = ${JSON.stringify(value)}; p.onchange(); })()`);
+    const restarted = async (shown) => (await until(async () => (await app.screen()).replace(/\n/g, '').match(shown), String(shown)))[1];
+    await pickModel('gpt-test');
+    assert.match(await restarted(/ARGS (.*gpt-test) END/), /^-c tui\.notifications=true .*always -m gpt-test$/);
+    await app.run('focusedView().pane.used = true');
+    await pickModel('');
+    assert.match(await restarted(/ARGS (resume --last .*?) END/), /^resume --last -c tui\.notifications=true .*always$/);
+    await app.key('W', 10, 87);
+    assert.match(await launch(1, undefined, 'opus'), /^Claude: --settings .* --model opus$/);
+    assert.match(await launch(3, undefined, 'gemini-x'), /^Gemini: --model gemini-x$/);
+    assert.doesNotMatch(await launch(3, undefined, "x'; calc; '"), /calc/); // Not a model name, so it never reaches the command line.
+    fs.rmSync(stl);
+    fs.rmSync(path.join(project, 'next.stl'));
+    console.log('ok an agent gets the 3D model of its project beside it, following the newest file');
+    console.log('ok the model picker restarts the agent with the chosen model');
     await app.run('window.confirm = () => false; document.getElementById("full-access").click()');
     assert.equal(await app.run('fullAccess'), false);
     await app.run('window.confirm = () => true; document.getElementById("full-access").click()');

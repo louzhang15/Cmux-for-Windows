@@ -50,6 +50,16 @@ test('address bar text', () => {
   assert.equal(Lib.parseUrl('javascript:alert(1)').startsWith('https://www.google.com/'), true);
 });
 
+test('the view of all terminals picks the columns that keep the tiles largest', () => {
+  const tile = { w: 800, h: 600 };
+  assert.equal(Lib.grid([tile], 1600, 900, 10, 24).cols, 1);
+  assert.equal(Lib.grid([tile, tile], 1600, 900, 10, 24).cols, 2);
+  assert.equal(Lib.grid([tile, tile, tile, tile], 1600, 900, 10, 24).cols, 2);
+  assert.equal(Lib.grid([tile, tile, tile, tile, tile], 1600, 900, 10, 24).cols, 3);
+  const { cellW, cellH } = Lib.grid([tile, tile, tile, tile], 1600, 900, 10, 24);
+  assert.deepEqual([cellW, cellH], [795, 445]);
+});
+
 test('ports of a pane include the processes it started', () => {
   const procs = [[10, 1], [11, 10], [12, 11], [20, 1], [21, 20]];
   const listeners = [[5173, 12], [3000, 10], [3000, 11], [8080, 21], [445, 4]];
