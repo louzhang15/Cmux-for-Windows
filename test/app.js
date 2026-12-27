@@ -232,7 +232,7 @@ const { start, until, sleep } = require('./driver');
     // The agent's model list is in its title bar. Picking a model restarts the agent with it.
     await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind === "codex").id)');
     await until(() => app.run('focusedView().pane.kind === "codex" && focusedView().el.querySelectorAll(".pick option").length === 2'), 'Codex model list');
-    assert.equal(await app.run('focusedView().el.querySelector(".pick").options[1].textContent'), 'GPT Test');
+    assert.equal(await app.run('focusedView().el.querySelector(".pick").options[1].textContent'), 'GPT Test (newest)');
     // A click on the list of a pane that is not the focused one must leave the list open, so it keeps the focus.
     await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind !== "codex").id)');
     assert.equal(await app.run('(() => { const v = [...views.values()].find((v) => v.pane.kind === "codex"); const p = v.el.querySelector(".pick"); p.focus(); return document.activeElement === p && active.focus === v.pane.id; })()'), true);

@@ -733,7 +733,8 @@ function modelPicker(v) {
     const known = !pane.model || models.some((m) => m.id === pane.model) ? models : [{ id: pane.model, name: pane.model }, ...models];
     pick.replaceChildren(
       el('option', { value: '', textContent: 'Default model' }),
-      ...known.map((m) => el('option', { value: m.id, textContent: m.name, selected: m.id === pane.model })));
+      // Each agent lists its newest model first, so that one is marked.
+      ...known.map((m) => el('option', { value: m.id, textContent: m === models[0] ? `${m.name} (newest)` : m.name, selected: m.id === pane.model })));
   };
   options([]);
   cmux.agentModels(pane.kind).then(options, () => {});

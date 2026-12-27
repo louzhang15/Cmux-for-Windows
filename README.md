@@ -32,7 +32,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - While one project is zoomed in, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
 - **Help** in the sidebar explains every part of the window in one panel.
-- Each agent pane has a model list in its title bar. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
+- Each agent pane has a model list in its title bar, with the newest model marked. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
 
