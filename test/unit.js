@@ -75,6 +75,8 @@ test('projects sort by last opened, last pushed and name', () => {
   assert.equal(names('opened'), 'beta Alpha gamma');
   assert.equal(names('opened', { 'C:\\w\\gamma': 7 }), 'gamma beta Alpha', 'opening a folder in this app counts');
   assert.equal(names('pushed'), 'Alpha beta gamma');
+  assert.equal(names('recent'), 'Alpha beta gamma', 'the latest of opened and pushed');
+  assert.equal(names('recent', { 'C:\\w\\beta': 20 }), 'beta Alpha gamma');
   assert.equal(names('name'), 'Alpha beta gamma');
   assert.equal(Lib.sortProjects(folders, 'pushed').join(), folders.join(), 'no dates yet: the order stays');
   const day = 86400000;

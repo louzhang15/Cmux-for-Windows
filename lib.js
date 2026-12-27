@@ -103,7 +103,9 @@ const Lib = {
   // Folders without a date keep the order they came in, after the dated ones.
   sortProjects(folders, by, dates = {}, opened = {}) {
     const name = (cwd) => cwd.split(/[\\/]/).filter(Boolean).pop().toLowerCase();
-    const time = (cwd) => (by === 'pushed' ? dates[cwd]?.pushed || 0 : Math.max(dates[cwd]?.used || 0, opened[cwd] || 0));
+    // 'recent' is the latest of all three: opened here, used by an agent, pushed.
+    const last = (cwd) => Math.max(dates[cwd]?.used || 0, opened[cwd] || 0);
+    const time = (cwd) => (by === 'pushed' ? dates[cwd]?.pushed || 0 : by === 'recent' ? Math.max(last(cwd), dates[cwd]?.pushed || 0) : last(cwd));
     if (by === 'name') return [...folders].sort((a, b) => name(a).localeCompare(name(b)));
     // Folders never opened follow in the order of their last push.
     return [...folders].sort((a, b) => time(b) - time(a) || (dates[b]?.pushed || 0) - (dates[a]?.pushed || 0)); // sort is stable
