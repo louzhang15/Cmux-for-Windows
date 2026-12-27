@@ -11,13 +11,33 @@
     <nav id="sidebar" aria-label="Workspaces">
       <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
       <ul id="workspaces"></ul>
+      <div class="pair">
+        <button id="skills-button" title="The skills that all three agents share" aria-haspopup="dialog">Skills</button>
+        <button id="help-button" title="How this app works" aria-haspopup="dialog">Help</button>
+      </div>
       <button id="overview" title="Every terminal at once (Ctrl+Shift+A)" aria-pressed="false">All terminals</button>
       <button id="full-access"></button>
       <button id="next-unread" title="Ctrl+Shift+U" disabled>Next waiting agent</button>
     </nav>
     <main id="stage"></main>
     <aside id="strip" aria-label="Other terminals" hidden></aside>
-    <dialog id="projects" aria-label="Open a project"></dialog>
+    <dialog id="projects" aria-label="Open a project" closedby="any"></dialog>
+    <dialog id="skills" aria-label="Skills" closedby="any"></dialog>
+    <dialog id="help" aria-label="How this app works" closedby="any">
+      <h2>How this app works</h2>
+      <ul>
+        <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. Each open project is one line in the list below it.</li>
+        <li><b>Agents.</b> A pane runs the real Claude, Codex or Antigravity (Gemini), signed in to your own account. <b>Right</b> and <b>Down</b> split a pane, so several agents work at once.</li>
+        <li><b>All terminals.</b> Shows every running terminal of every project at once, with what each agent is doing. Click one to zoom in. The other projects stay in a strip on the right.</li>
+        <li><b>Waiting agents.</b> A pane turns blue when its agent finishes or needs an answer. <b>Next waiting agent</b> jumps to it.</li>
+        <li><b>Model.</b> The list in an agent's title bar switches its model. No command to type.</li>
+        <li><b>3D model.</b> A project with CAD files shows its newest model beside the agent. Drag to turn it.</li>
+        <li><b>Skills.</b> Every skill saved in Claude also works in Codex and Antigravity, in every project. <b>Skills</b> lists them with what each does. Click one to use it.</li>
+        <li><b>Speak.</b> Opens a box in the pane and starts Windows voice typing. Say your prompt, check the words, press Enter.</li>
+        <li><b>Full access.</b> Lets agents act without asking you first. It is off until you turn it on.</li>
+      </ul>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
     <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>

@@ -6,7 +6,8 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
-const { shareSkills } = require('./skills');
+const { shareSkills, listSkills } = require('./skills');
+const { startDictation } = require('./voice');
 const { knownProjects } = require('./projects');
 const models = require('./models');
 const { agentModels } = require('./agentModels');
@@ -257,6 +258,9 @@ ipcMain.handle('pr', (_e, cwd, branch) => {
     });
   });
 });
+ipcMain.handle('skills', () => listSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA }));
+// A hidden test window must not open voice typing over whatever the user is doing.
+ipcMain.handle('voice', () => (process.env.CMUX_HIDDEN ? false : startDictation().then(() => true)));
 ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
 ipcMain.handle('agent-models', (_e, agent) => agentModels(agent, os.homedir()));
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));

@@ -11,6 +11,7 @@
   --green: #62c58b;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* A rule such as "display: block" would otherwise show a hidden element. */
 body { margin: 0; height: 100vh; display: flex; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", sans-serif; }
 button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; }
 button:hover:enabled { background: var(--raised); }
@@ -20,6 +21,8 @@ button:disabled { color: #697080; cursor: default; }
 #sidebar { width: 232px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); border-right: 1px solid var(--line); }
 #sidebar > button { padding: 7px 10px; border-color: var(--line); text-align: left; }
 #full-access[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
+.pair { display: flex; gap: 6px; }
+.pair button { flex: 1; padding: 7px 10px; border-color: var(--line); text-align: left; }
 #workspaces { flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
 #workspaces li { position: relative; margin-bottom: 2px; }
 .ws { width: 100%; padding: 8px 28px 8px 10px; text-align: left; border-left: 3px solid transparent; }
@@ -48,12 +51,19 @@ button:disabled { color: #697080; cursor: default; }
 .chooser { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; overflow: auto; }
 .chooser button { width: 220px; padding: 9px 12px; text-align: left; border-color: var(--line); }
 .chooser kbd { float: right; color: var(--dim); font: inherit; }
-#projects { position: fixed; inset: 44px auto auto 8px; margin: 0; width: 460px; max-height: 80vh; padding: 8px; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#projects, #skills, #help { width: 460px; max-height: 80vh; padding: 8px; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#projects { position: fixed; inset: 44px auto auto 8px; margin: 0; }
+#skills, #help { width: 560px; }
+#skills p { margin: 2px 4px 8px; color: var(--dim); }
+#help { padding: 8px 20px 16px; }
+#help li { margin-bottom: 8px; }
+#help form button { padding: 6px 14px; border-color: var(--line); }
 #projects::backdrop { background: transparent; }
-#projects input { width: 100%; margin-bottom: 6px; padding: 7px 10px; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+#projects input, #skills input { width: 100%; margin-bottom: 6px; padding: 7px 10px; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
 #new-workspace { font-weight: 600; }
-#projects button { display: block; width: 100%; padding: 7px 10px; text-align: left; }
-#projects small { display: block; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
+#projects button, #skills button { display: block; width: 100%; padding: 7px 10px; text-align: left; }
+#projects small, #skills small { display: block; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
+#skills small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 .browser { height: 100%; display: flex; flex-direction: column; }
 .browser form { display: flex; gap: 4px; padding: 4px; }
 .browser input { flex: 1; min-width: 0; padding: 4px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
@@ -61,6 +71,9 @@ button:disabled { color: #697080; cursor: default; }
 .model { height: 100%; display: flex; flex-direction: column; }
 .model select { margin: 4px; padding: 4px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
 .model iframe { flex: 1; min-height: 0; border: 0; }
+.compose { position: absolute; z-index: 2; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: flex-end; padding: 6px; background: var(--panel); border: 1px solid var(--blue); border-radius: 8px; }
+.compose textarea { flex: 1; min-width: 0; padding: 6px 8px; resize: none; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.compose button { padding: 6px 12px; border-color: var(--line); }
 .pick { max-width: 150px; padding: 1px 4px; font: inherit; font-size: 12px; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
 #overview[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
 #strip { width: 232px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }

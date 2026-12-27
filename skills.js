@@ -45,6 +45,24 @@ function claudeSkills({ home, localAppData }) {
   return skills;
 }
 
+// What a skill says about itself: the description at the top of its SKILL.md.
+function describe(text) {
+  const lines = (/^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] || '').split(/\r?\n/);
+  const at = lines.findIndex((line) => line.startsWith('description:'));
+  if (at < 0) return '';
+  const first = lines[at].slice('description:'.length).trim();
+  const parts = /^[>|][+-]?$/.test(first) ? [] : [first]; // ">" and "|" only say that the text follows on the next lines
+  for (let i = at + 1; i < lines.length && /^\s+\S/.test(lines[i]); i++) parts.push(lines[i].trim());
+  return parts.join(' ').replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
+// The skills that all three agents get, by name, for the Skills panel.
+function listSkills(where) {
+  return [...claudeSkills(where)]
+    .map(([name, dir]) => ({ name, description: describe(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function shareSkills(where) {
   const wanted = claudeSkills(where);
   const shared = path.join(where.home, '.agents', 'skills');
@@ -65,4 +83,4 @@ function shareSkills(where) {
   return wanted.size;
 }
 
-module.exports = { claudeSkills, shareSkills, inside, isFolder, list, readJson };
+module.exports = { claudeSkills, shareSkills, listSkills, describe, inside, isFolder, list, readJson };

@@ -39,7 +39,7 @@ const { start, until, sleep } = require('./driver');
   fs.mkdirSync(saved, { recursive: true });
   fs.mkdirSync(path.join(home, '.codex'));
   fs.writeFileSync(path.join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list', priority: 1 }] }));
-  fs.writeFileSync(path.join(saved, 'SKILL.md'), 'x');
+  fs.writeFileSync(path.join(saved, 'SKILL.md'), '---\nname: saved-skill\ndescription: Saves things.\n---\n');
   const env = { ...process.env, [pathKey]: `${fakes};${process.env[pathKey]}`, USERPROFILE: home, LOCALAPPDATA: path.join(data, 'local'), APPDATA: path.join(data, 'roaming') };
   // The app adds itself to the Start menu of this stand-in profile.
   const startMenu = path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
@@ -75,6 +75,9 @@ const { start, until, sleep } = require('./driver');
     await app.run('showWorkspace(workspaces[1])');
     await until(() => app.run('document.querySelectorAll("#strip .thumb").length === 1 && !document.getElementById("strip").hidden'), 'strip with the other terminal');
     assert.equal(await app.run('[...document.querySelector("#strip .cap").children].map((c) => c.textContent).join("|")'), 'one|Terminal|');
+    await app.run('setStatus(views.get("p1"), { state: "working", message: "cut the hole" })');
+    assert.equal(await app.run('document.querySelector("#strip .cap .status").textContent'), 'Working: cut the hole');
+    await app.run('setStatus(views.get("p1"), { state: null, message: "" })');
     await app.run('document.getElementById("overview").click()');
     assert.equal(await app.run('document.querySelectorAll(".overview .thumb").length'), 2); // the terminal, and project two, which has none
     assert.equal(await app.run('document.querySelector(".overview .thumb.off b").textContent'), 'two');
@@ -83,6 +86,34 @@ const { start, until, sleep } = require('./driver');
     await sleep(300);
     assert.equal(await app.run('views.get("p1").term.cols'), cols);
     console.log('ok all terminals are shown at once, and a click zooms one in');
+
+    // Speak opens a box in the pane. Words put into it, as voice typing does, are sent with Enter.
+    await app.run('focusedView().el.querySelector("header button[title^=Say]").click()');
+    assert.equal(await app.run('document.activeElement === focusedView().box.querySelector("textarea")'), true);
+    await app.type('echo spoken-words');
+    await app.key('Enter', 0, 13);
+    await until(async () => /^spoken-words$/m.test(await app.screen()), 'spoken prompt sent');
+    assert.equal(await app.run('focusedView().box'), null);
+    await app.key('M', 10, 77);
+    assert.equal(await app.run('!!focusedView().box'), true);
+    await app.key('Escape', 0, 27);
+    assert.equal(await app.run('focusedView().box'), null);
+    console.log('ok the Speak box sends what was said to the terminal');
+
+    // The skills panel lists the shared skills. A search hides the others, and a click names the skill in the prompt.
+    await app.run('document.getElementById("skills-button").click()');
+    await until(() => app.run('document.querySelectorAll("#skills button").length === 1'), 'skills list');
+    assert.equal(await app.run('document.querySelector("#skills button").textContent'), 'saved-skillSaves things.');
+    await app.run('(() => { const i = document.querySelector("#skills input"); i.value = "zzz"; i.oninput(); })()');
+    assert.equal(await app.run('getComputedStyle(document.querySelector("#skills button")).display'), 'none');
+    await app.run('(() => { const i = document.querySelector("#skills input"); i.value = "SAVES"; i.oninput(); i.onkeydown({ key: "Enter" }); })()');
+    await until(async () => (await app.screen()).includes('Use the saved-skill skill to'), 'skill named in the prompt');
+    assert.equal(await app.run('document.getElementById("skills").open'), false);
+    await app.run('cmux.write(active.focus, "\\x1b")');
+    await app.run('document.getElementById("help-button").click()');
+    assert.match(await app.run('document.getElementById("help").open && document.getElementById("help").textContent'), /Speak\./);
+    await app.run('document.getElementById("help").close()');
+    console.log('ok the skills panel names a skill in the prompt, and the help panel opens');
 
     await line('echo ("a" + "b" * 3)');
     await has('abbb');

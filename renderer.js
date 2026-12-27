@@ -48,6 +48,71 @@ function openWorkspace(cwd) {
 }
 
 // The project dropdown: the folders the agents have worked in. The folder dialog is the last choice.
+// A search field that hides the buttons of a list which do not match. Enter picks the first match.
+function searchBox(box, label) {
+  const filter = el('input', { type: 'search', placeholder: label });
+  filter.setAttribute('aria-label', label);
+  filter.oninput = () => {
+    const q = filter.value.trim().toLowerCase();
+    for (const b of box.querySelectorAll('button')) b.hidden = !b.textContent.toLowerCase().includes(q);
+  };
+  filter.onkeydown = (e) => e.key === 'Enter' && box.querySelector('button:not([hidden])')?.click();
+  return filter;
+}
+
+// Every skill saved in Claude, which Codex and Antigravity get too. A click names the skill in the prompt of the focused terminal.
+async function showSkills() {
+  const box = document.getElementById('skills');
+  if (box.open) return box.close();
+  const skills = await cmux.skills();
+  const use = (name) => {
+    box.close();
+    const v = focusedView();
+    if (!v?.term) return;
+    v.term.input(`Use the ${name} skill to `, true);
+    v.term.focus();
+  };
+  box.replaceChildren(
+    el('p', { textContent: 'Claude, Codex and Antigravity share these skills in every project. Click one to name it in the prompt of the terminal you are in.' }),
+    searchBox(box, `Search ${skills.length} skills`),
+    ...skills.map((skill) => el('button', { onclick: () => use(skill.name), title: skill.description }, skill.name, el('small', { textContent: skill.description }))));
+  box.showModal();
+}
+
+// A box to say or type a prompt in. Windows voice typing writes into a normal text box, and a terminal is not one.
+function compose(v) {
+  if (!v?.term) return;
+  if (!v.box) {
+    const text = el('textarea', { rows: 3, placeholder: 'Say or type your prompt. Enter sends it, Shift+Enter starts a new line, Esc closes.' });
+    text.setAttribute('aria-label', `Prompt for ${LABELS[v.pane.kind]}`);
+    const close = () => {
+      v.box.remove();
+      v.box = null;
+      v.term.focus();
+    };
+    const send = () => {
+      const prompt = text.value.trim();
+      close();
+      if (!prompt) return;
+      v.term.paste(prompt);
+      // After the pasted words have arrived, so the agent reads Enter as "send".
+      setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
+    };
+    text.onkeydown = (e) => {
+      if (e.key === 'Escape') close();
+      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    };
+    v.box = el('div', { className: 'compose' }, text, el('button', { textContent: 'Send', onclick: send }));
+    v.body.append(v.box);
+  }
+  const text = v.box.querySelector('textarea');
+  text.focus();
+  cmux.voice().catch(() => (text.placeholder = 'Voice typing did not start. Press the Windows key and H, or type here. Enter sends it.'));
+}
+
 async function addWorkspace() {
   const box = document.getElementById('projects');
   if (box.open) return box.close();
@@ -65,15 +130,8 @@ async function addWorkspace() {
     };
     return el('button', { onclick: open, title: detail }, label, el('small', { textContent: detail }));
   };
-  const filter = el('input', { type: 'search', placeholder: 'Search projects' });
-  filter.setAttribute('aria-label', 'Search projects');
-  filter.oninput = () => {
-    const q = filter.value.trim().toLowerCase();
-    for (const b of box.querySelectorAll('button')) b.hidden = !b.textContent.toLowerCase().includes(q);
-  };
-  filter.onkeydown = (e) => e.key === 'Enter' && box.querySelector('button:not([hidden])')?.click();
   box.replaceChildren(
-    filter,
+    searchBox(box, 'Search projects'),
     ...folders.map((cwd) => choice(folderName(cwd) + (workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd)),
     choice('Other folder', 'Any folder on this computer', cmux.pickFolder)
   );
@@ -265,7 +323,9 @@ function caption(v) {
   const [name, kind, status] = v.thumb.firstChild.children;
   name.textContent = v.ws.name;
   kind.textContent = LABELS[v.pane.kind];
-  status.textContent = STATES[v.state] || '';
+  // With the agent's latest message, so the view of all terminals says what each one is doing.
+  status.textContent = v.state ? [STATES[v.state], v.message].filter(Boolean).join(': ') : '';
+  status.title = status.textContent;
   status.dataset.state = v.state || '';
   v.thumb.classList.toggle('unread', !!v.unread);
   v.thumb.setAttribute('aria-label', `Zoom in on ${LABELS[v.pane.kind]} in ${v.ws.name}`);
@@ -611,6 +671,9 @@ function terminal(v) {
   v.observer.observe(box);
 
   v.running = true;
+  const speak = el('button', { textContent: 'Speak', title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) });
+  speak.setAttribute('aria-label', speak.title);
+  v.el.querySelector('.status').after(speak);
   if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
   if (agent) modelPicker(v);
   cmux
@@ -674,6 +737,7 @@ function appShortcut(e) {
     if (key === 'd') return () => splitPane(active.focus, 'row');
     if (key === 'e') return () => splitPane(active.focus, 'col');
     if (key === 'w') return () => closePane(active.focus);
+    if (key === 'm') return () => compose(focusedView());
   } else if (e.ctrlKey && e.altKey && active && e.key.startsWith('Arrow')) {
     const id = Lib.neighbour(active.tree, active.focus, e.key);
     return () => id && focusPane(id);
@@ -756,6 +820,8 @@ window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = addWorkspace;
 document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('overview').onclick = toggleOverview;
+document.getElementById('skills-button').onclick = showSkills;
+document.getElementById('help-button').onclick = () => document.getElementById('help').showModal();
 new ResizeObserver(() => overview && layout()).observe(stage); // The tiles are sized to the window.
 document.getElementById('full-access').onclick = toggleFullAccess;
 setInterval(refreshWorkspaces, 15000);

@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { shareSkills } = require('../skills');
+const { shareSkills, listSkills, describe } = require('../skills');
 
 test('Claude skills are linked for the other agents', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-skills-'));
@@ -50,4 +50,21 @@ test('Claude skills are linked for the other agents', (t) => {
   assert.deepEqual(fs.readdirSync(shared).sort(), ['both', 'linked', 'mine', 'own', 'pdf', 'resume']);
   assert.ok(fs.existsSync(path.join(on, 'other', 'named', 'SKILL.md')));
   assert.equal(read('own') + read('linked'), 'ownelsewhere');
+});
+
+test('a skill is listed with what it says about itself', (t) => {
+  assert.equal(describe('---\nname: a\ndescription: Does one thing.\n---\nbody'), 'Does one thing.');
+  assert.equal(describe('---\r\nname: a\r\ndescription: "Quoted: text"\r\n---'), 'Quoted: text');
+  assert.equal(describe('---\ndescription: >\n  First line\n  second line\nname: a\n---'), 'First line second line');
+  assert.equal(describe('---\ndescription: Starts here\n  and goes on\n---'), 'Starts here and goes on');
+  assert.equal(describe('no description at the top'), '');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-skills-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const where = { home: path.join(root, 'home'), localAppData: path.join(root, 'local') };
+  for (const [name, text] of [['zeta', '---\ndescription: Last.\n---'], ['alpha', 'x'], ['docs', '---\ndescription: Only for Claude.\n---']]) {
+    fs.mkdirSync(path.join(where.home, '.claude', 'skills', name), { recursive: true });
+    fs.writeFileSync(path.join(where.home, '.claude', 'skills', name, 'SKILL.md'), text);
+  }
+  assert.deepEqual(listSkills(where), [{ name: 'alpha', description: '' }, { name: 'zeta', description: 'Last.' }]);
 });

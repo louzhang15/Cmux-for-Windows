@@ -30,6 +30,8 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - Panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
 - **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
 - While one project is zoomed in, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
+- **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
+- **Help** in the sidebar explains every part of the window in one panel.
 - Each agent pane has a model list in its title bar. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
@@ -45,6 +47,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | Ctrl+Alt+arrows | Move between panes |
 | Ctrl+Shift+W | Close pane |
 | Ctrl+Shift+U | Go to the next waiting agent |
+| Ctrl+Shift+M | Speak: say or type a prompt in a box |
 | Ctrl+C / Ctrl+V | Copy a selection / paste |
 | Shift+Enter | New line in an agent's prompt |
 | Ctrl+click | Open a link |
@@ -86,6 +89,14 @@ Codex and Antigravity can use the skills saved in Claude. Each time one of them 
 - Folders you put in `~/.agents/skills` yourself are never changed. To undo the sharing, delete the links there. That leaves Claude's skills alone.
 - Left out: Anthropic's skills that only drive Claude's own apps and connectors, listed in `skills.js`.
 - A skill that depends on a Claude plugin's hooks or tools may only partly work in another agent.
+
+**Skills** in the sidebar lists the shared skills with what each one says it does, and searches them. A click writes "Use the <name> skill to" into the prompt of the terminal you are in, and you finish the sentence. The skills live in your user folder, so they work in every project.
+
+## Voice
+
+**Speak** in a terminal's title bar (Ctrl+Shift+M) opens a text box in that pane and starts Windows voice typing, the same as pressing the Windows key and H. Say the prompt, correct the words in the box, and press Enter to send it to the agent. Shift+Enter starts a new line and Esc closes the box. The box is there because Windows voice typing writes into normal text boxes, and a terminal is not one.
+
+Windows asks once to turn on online speech recognition. Claude Code also has its own dictation: type `/voice` in a Claude pane, then hold Space.
 
 ## Not included
 
