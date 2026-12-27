@@ -67,6 +67,12 @@ The app's keys do not work while a web page has the focus. Click a pane or the s
 An agent can then change or delete any file your Windows account can reach. Keep work in Git and backups elsewhere.
 Agents that are already running keep the access they started with.
 
+## 3D models
+
+The pane choice **3D model** (key 9) draws a model file of the project: STEP, STL, 3MF, OBJ or GLB. The newest file is shown first, and the list at the top of the pane switches files. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
+
+When an agent writes the file again, the pane draws the new version and keeps the view. A model file name in an agent's output is a link, and a click opens that model beside the pane.
+
 ## Skills
 
 Codex and Antigravity can use the skills saved in Claude. Each time one of them starts, the app links every Claude skill into `~/.agents/skills`, a folder both tools read.

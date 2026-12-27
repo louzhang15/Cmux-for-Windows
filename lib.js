@@ -107,6 +107,9 @@ const Lib = {
     return [...new Set(listeners.filter(([, pid]) => mine.has(pid)).map(([port]) => port))].sort((a, b) => a - b);
   },
 
+  // A path without spaces that ends in a 3D model type.
+  MODEL_PATH: /(?:[A-Za-z]:)?[^\s"'`<>|*?()\[\]]+\.(?:stl|3mf|step|stp|obj|glb|gltf)\b/gi,
+
   parseUrl(text) {
     const t = text.trim();
     if (/^https?:\/\//i.test(t)) return t;

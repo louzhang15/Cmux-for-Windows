@@ -8,6 +8,7 @@ const path = require('path');
 const pty = require('node-pty');
 const { shareSkills } = require('./skills');
 const { knownProjects } = require('./projects');
+const models = require('./models');
 const Lib = require('./lib');
 const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
@@ -247,6 +248,9 @@ ipcMain.handle('pr', (_e, cwd, branch) => {
     });
   });
 });
+ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
+ipcMain.handle('models:read', (_e, file) => models.readModel(file));
+ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
 ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts));
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.pty.write(data));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.get(id)?.pty.resize(cols, rows));

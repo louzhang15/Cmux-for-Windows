@@ -1,5 +1,5 @@
 const AGENTS = ['claude', 'codex', 'gemini'];
-const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser' };
+const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser', model: '3D model' };
 const STATES = { working: 'Working', needs: 'Needs you', done: 'Finished' };
 const stage = document.getElementById('stage');
 const views = new Map(); // pane id -> {pane, ws, el, term, fit, state, message, unread, ...}
@@ -309,6 +309,7 @@ function createView(ws, pane) {
 function fill(v) {
   if (v.pane.kind === 'choose') chooser(v);
   else if (v.pane.kind === 'browser') browser(v);
+  else if (v.pane.kind === 'model') model(v);
   else terminal(v);
 }
 
@@ -318,6 +319,8 @@ function destroyView(v) {
   clearTimeout(v.fitTimer);
   clearTimeout(v.quietTimer);
   clearInterval(v.blankTimer);
+  clearInterval(v.poll);
+  if (v.onMessage) removeEventListener('message', v.onMessage);
   if (v.term) {
     cmux.kill(v.pane.id);
     v.term.dispose();
@@ -327,7 +330,8 @@ function destroyView(v) {
 
 function chooser(v) {
   // An "earlier session" choice starts the agent on its own list of past sessions, from any terminal.
-  const labels = { ...LABELS, ...Object.fromEntries(AGENTS.map((a) => [`${a}:resume`, `${LABELS[a]}: earlier session`])) };
+  const { model, ...first } = LABELS; // The 3D model choice is last, so the older number keys stay as they were.
+  const labels = { ...first, ...Object.fromEntries(AGENTS.map((a) => [`${a}:resume`, `${LABELS[a]}: earlier session`])), model };
   const kinds = Object.keys(labels);
   const start = (choice) => {
     const [kind, resume] = choice.split(':');
@@ -380,6 +384,69 @@ function browser(v) {
   v.body.append(el('div', { className: 'browser' }, form, web));
 }
 
+// Shows a 3D model file of the project, and shows it again when an agent changes the file.
+function model(v) {
+  const { pane, ws } = v;
+  const status = v.el.querySelector('.status');
+  const select = el('select', {});
+  select.setAttribute('aria-label', '3D model file');
+  const frame = el('iframe', { src: 'viewer.html', title: '3D model' });
+  let ready = false;
+  let changed = 0;
+  const load = async (keepView) => {
+    if (!ready || !pane.file) return;
+    try {
+      const { data, changed: at } = await cmux.readModel(pane.file);
+      changed = at;
+      frame.contentWindow.postMessage({ name: pane.file, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), keepView }, '*');
+    } catch (err) {
+      status.textContent = err.message;
+    }
+  };
+  const list = async () => {
+    const files = await cmux.models(ws.cwd);
+    if (!pane.file && files[0]) pane.file = files[0].file;
+    const shown = files.some((f) => f.file === pane.file) || !pane.file ? files : [{ file: pane.file, name: pane.file }, ...files];
+    select.replaceChildren(...shown.map((f) => el('option', { value: f.file, textContent: f.name, selected: f.file === pane.file })));
+    if (!shown.length) status.textContent = 'No 3D model files in this project yet';
+  };
+  select.onchange = () => {
+    pane.file = select.value;
+    save();
+    load();
+  };
+  v.onMessage = (e) => {
+    if (e.source !== frame.contentWindow) return;
+    if (e.data.ready) {
+      ready = true;
+      load();
+    } else if (e.data.model === pane.file) {
+      const { error, triangles, size } = e.data;
+      status.textContent = error || `${triangles.toLocaleString()} triangles, ${size.join(' \u00D7 ')}`;
+    }
+  };
+  addEventListener('message', v.onMessage);
+  // shortcut: asks every 2 seconds instead of watching the folder, switch to fs.watch if this shows in CPU use.
+  v.poll = setInterval(async () => {
+    if (v.el.classList.contains('hidden')) return;
+    if (!pane.file) return list().then(() => load());
+    const at = await cmux.modelChanged(pane.file);
+    if (at && at !== changed) load(true);
+  }, 2000);
+  select.onfocus = list;
+  v.body.append(el('div', { className: 'model' }, select, frame));
+  list().then(() => load());
+}
+
+// Opens a model file beside the pane whose output named it.
+function openModel(v, text) {
+  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${v.ws.cwd}\\${text}`;
+  const pane = { ...newPane(), kind: 'model', file };
+  v.ws.tree = Lib.split(v.ws.tree, v.pane.id, 'row', pane);
+  v.ws.focus = pane.id;
+  showWorkspace(v.ws);
+}
+
 function terminal(v) {
   const { pane, ws } = v;
   const agent = pane.kind === 'shell' ? null : pane.kind;
@@ -397,6 +464,17 @@ function terminal(v) {
   v.fit = new FitAddon.FitAddon();
   term.loadAddon(v.fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openLink));
+  // A model file name in the output is a link. A click shows the model beside this pane.
+  term.registerLinkProvider({
+    provideLinks(y, done) {
+      const text = term.buffer.active.getLine(y - 1)?.translateToString(true) || '';
+      done([...text.matchAll(Lib.MODEL_PATH)].map((m) => ({
+        text: m[0],
+        range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
+        activate: () => openModel(v, m[0]),
+      })));
+    },
+  });
   term.open(box);
   v.fit.fit();
 

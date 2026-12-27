@@ -150,6 +150,20 @@ const { start, until, sleep } = require('./driver');
     assert.match(await launch(7), /^Codex: resume -c tui\.notifications=true/);
     assert.match(await launch(8), /^Gemini: -i \/resume$/);
     console.log('ok each agent can start on its list of earlier sessions');
+
+    // One triangle, 10 wide, 20 deep and 0 high.
+    const stl = path.join(project, 'part.stl');
+    fs.writeFileSync(stl, 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 0\nendloop\nendfacet\nendsolid t\n');
+    await app.run('showWorkspace(workspaces[0]); splitPane(active.focus, "row")');
+    await app.key('9', 0, 57);
+    const modelStatus = () => app.run('focusedView().el.querySelector(".status").textContent');
+    await until(async () => (await modelStatus()) === '1 triangles, 10 \u00D7 20 \u00D7 0', '3D model drawn', 30000);
+    assert.equal(await app.run('focusedView().el.querySelector("select").selectedOptions[0].textContent'), 'part.stl');
+    fs.writeFileSync(stl, fs.readFileSync(stl, 'utf8').replace('vertex 10 0 0', 'vertex 30 0 0'));
+    await until(async () => (await modelStatus()) === '1 triangles, 30 \u00D7 20 \u00D7 0', 'changed model drawn again');
+    assert.deepEqual(await app.run('"made cad/arm.step and C:\\\\out\\\\b.STL, not notes.txt".match(Lib.MODEL_PATH)'), ['cad/arm.step', 'C:\\out\\b.STL']);
+    await app.run('closePane(active.focus)');
+    console.log('ok a 3D model of the project is drawn, and drawn again when the file changes');
     await app.run('window.confirm = () => false; document.getElementById("full-access").click()');
     assert.equal(await app.run('fullAccess'), false);
     await app.run('window.confirm = () => true; document.getElementById("full-access").click()');

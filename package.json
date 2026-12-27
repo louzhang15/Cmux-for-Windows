@@ -6,13 +6,15 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/unit.js test/skills.js test/projects.js && node test/app.js"
+    "test": "node --test test/unit.js test/skills.js test/projects.js test/models.js && node test/app.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-web-links": "0.12.0",
     "@xterm/xterm": "6.0.0",
     "electron": "45.8.2",
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "occt-import-js": "0.0.23",
+    "three": "0.188.0"
   }
 }
