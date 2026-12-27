@@ -28,6 +28,7 @@ button:disabled { color: #697080; cursor: default; }
 .ws span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws .name { font-weight: 600; }
 .ws .meta { color: var(--dim); font-size: 12px; }
+.pr { display: block; padding: 0 10px 6px 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--blue); font-size: 12px; }
 .ws-close { position: absolute; top: 6px; right: 4px; width: 22px; height: 22px; padding: 0; color: var(--dim); }
 
 #stage { position: relative; flex: 1; min-width: 0; }

@@ -85,7 +85,7 @@ function showWorkspace(ws) {
   layout();
   fresh.forEach(fill); // After layout, so a terminal starts at its real size and is not resized mid-output.
   if (ws) focusPane(ws.focus);
-  refreshBranches();
+  refreshWorkspaces();
 }
 
 function closeWorkspace(ws) {
@@ -99,8 +99,17 @@ function closeWorkspace(ws) {
   save();
 }
 
-async function refreshBranches() {
-  await Promise.all(workspaces.map(async (ws) => (ws.branch = await cmux.branch(ws.cwd))));
+// Branch, pull request and listening ports of every workspace.
+async function refreshWorkspaces() {
+  const list = [...workspaces];
+  const [ports] = await Promise.all([
+    cmux.ports(list.map((ws) => Lib.leaves(ws.tree).map((p) => p.id))),
+    ...list.map(async (ws) => {
+      ws.branch = await cmux.branch(ws.cwd);
+      ws.pr = ws.branch ? await cmux.pr(ws.cwd, ws.branch) : null;
+    }),
+  ]);
+  list.forEach((ws, i) => (ws.ports = ports[i]));
   renderSidebar();
 }
 
@@ -114,6 +123,7 @@ function renderSidebar() {
       const button = el('button', { className: 'ws', title: `${ws.cwd}${i < 9 ? `\nCtrl+${i + 1}` : ''}`, onclick: () => showWorkspace(ws) },
         el('span', { className: 'name', textContent: ws.name }));
       if (ws.branch) button.append(el('span', { className: 'meta', textContent: ws.branch }));
+      if (ws.ports?.length) button.append(el('span', { className: 'meta ports', textContent: `Ports ${ws.ports.join(', ')}` }));
       if (top) {
         const status = el('span', { className: 'status', textContent: `${LABELS[top.pane.kind]}: ${STATES[top.state]}` });
         status.dataset.state = top.state;
@@ -124,7 +134,15 @@ function renderSidebar() {
       button.setAttribute('aria-current', ws === active);
       const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
       close.setAttribute('aria-label', `Close workspace ${ws.name}`);
-      return el('li', {}, button, close);
+      const item = el('li', {}, button, close);
+      if (ws.pr) {
+        const { number, state, url } = ws.pr;
+        item.append(el('a', { className: 'pr', href: url, textContent: `Pull request #${number}, ${state}`, onclick: (e) => {
+          e.preventDefault();
+          cmux.openExternal(url);
+        } }));
+      }
+      return item;
     })
   );
   if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
@@ -532,7 +550,7 @@ window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = addWorkspace;
 document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('full-access').onclick = toggleFullAccess;
-setInterval(refreshBranches, 15000);
+setInterval(refreshWorkspaces, 15000);
 
 (async () => {
   env = await cmux.init();
