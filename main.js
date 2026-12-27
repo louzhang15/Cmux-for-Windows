@@ -8,6 +8,7 @@ const path = require('path');
 const pty = require('node-pty');
 const { shareSkills } = require('./skills');
 const { knownProjects } = require('./projects');
+const { APP_ID, icon, addToStartMenu } = require('./shortcut');
 
 const AGENTS = {
   claude: {
@@ -243,6 +244,7 @@ function createWindow() {
     minWidth: 640,
     minHeight: 400,
     title: 'cmux for Windows',
+    icon,
     backgroundColor: '#16181d',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, webviewTag: true },
   });
@@ -289,12 +291,16 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.setAppUserModelId(process.execPath);
+  app.setAppUserModelId(APP_ID);
   Menu.setApplicationMenu(null); // Its Ctrl+R and Ctrl+W would reload or close the window.
   app.on('second-instance', () => {
     if (win.isMinimized()) win.restore();
     win.focus();
   });
   app.on('window-all-closed', () => app.quit());
-  app.whenReady().then(startHookServer).then(createWindow);
+  app
+    .whenReady()
+    .then(startHookServer)
+    .then(createWindow)
+    .then(() => process.env.CMUX_HIDDEN || addToStartMenu()); // The tests leave the Start menu alone.
 }

@@ -13,6 +13,8 @@ npm install
 npm start
 ```
 
+The first start adds **cmux for Windows** to the Start menu. To keep it on the taskbar, open Start, type `cmux`, right-click the result and choose **Pin to taskbar**. After that, one click on the taskbar starts it.
+
 Choose **New workspace**. The list shows every folder that Claude Code, Codex or the Antigravity app has worked in, with the newest Claude session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
 
 **Claude: earlier session**, **Codex: earlier session** and **Gemini: earlier session** start the agent on its own list of past sessions, including the ones started in its desktop app, an editor or another terminal. Antigravity shows its desktop app's conversations on the **Other** tab of that list.
