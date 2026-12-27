@@ -289,6 +289,15 @@ const { start, until, sleep } = require('./driver');
     await until(() => app.run(`views.get("${mover}")?.pane.cwd === ${JSON.stringify(moveTo)} && views.get("${mover}").el.querySelector(".where")?.textContent === folderName(${JSON.stringify(moveTo)})`), 'terminal moved to the chosen project');
     assert.equal(await app.run('workspaces.length'), count, 'moving a terminal opens no new project');
     console.log('ok a terminal moves to another project from its title bar');
+
+    // Closing a project puts it in the sidebar's list of recent projects, and one click opens it again.
+    const again = await app.run('active.cwd');
+    await app.run('closeWorkspace(active)');
+    await until(() => app.run(`[...document.querySelectorAll("#recent button")].some((b) => b.title.startsWith(${JSON.stringify(again)}))`), 'closed project among the recent ones');
+    await app.run(`[...document.querySelectorAll("#recent button")].find((b) => b.title.startsWith(${JSON.stringify(again)})).click()`);
+    assert.equal(await app.run('active.cwd + "|" + focusedView().pane.kind'), `${again}|choose`);
+    assert.equal(await app.run(`[...document.querySelectorAll("#recent button")].some((b) => b.title.startsWith(${JSON.stringify(again)}))`), false, 'an open project is not listed as recent');
+    console.log('ok a recent project opens with one click, on the choice of agent');
     assert.deepEqual(app.errors, []);
     await app.close();
     console.log('PASS');

@@ -11,6 +11,8 @@
     <nav id="sidebar" aria-label="Workspaces">
       <button id="new-workspace" title="Choose a project (Ctrl+Shift+N)" aria-haspopup="dialog"></button>
       <ul id="workspaces"></ul>
+      <h2 id="recent-label" hidden>Recent projects</h2>
+      <ul id="recent" aria-labelledby="recent-label"></ul>
       <button id="overview" title="Every terminal at once (Ctrl+Shift+A)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z" /></svg>All terminals</button>
       <button id="next-unread" title="Go to the next agent that finished or needs an answer (Ctrl+Shift+U)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" /></svg>Next waiting agent</button>
       <div class="pair">
@@ -26,7 +28,7 @@
     <dialog id="help" aria-label="How this app works" closedby="any">
       <h2>How this app works</h2>
       <ul>
-        <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. The list under the search box orders them by last opened, last pushed to GitHub, or name. Each open project is one line in the list below it. The folder button in a terminal's title bar moves that one terminal to another project.</li>
+        <li><b>Projects.</b> The button at the top left lists the folders you used in Claude, Codex and Antigravity. Pick one to open it. The list under the search box orders them by last opened, last pushed to GitHub, or name. Each open project is one line in the list below it. Under those, Recent projects names the others, last opened first. One click opens one and asks which agent to run. The folder button in a terminal's title bar moves that one terminal to another project.</li>
         <li><b>Agents.</b> A pane runs the real Claude, Codex or Antigravity (Gemini), signed in to your own account. The two split buttons in a pane's title bar add a pane beside it or below it, so several agents work at once.</li>
         <li><b>All terminals.</b> Shows every running terminal of every project at once, with what each agent is doing. Click one to zoom in. The other projects stay in a strip on the right.</li>
         <li><b>Waiting agents.</b> A pane turns blue when its agent finishes or needs an answer. <b>Next waiting agent</b> jumps to it.</li>

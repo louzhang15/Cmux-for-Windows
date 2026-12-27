@@ -233,6 +233,7 @@ function showWorkspace(ws) {
   layout();
   fresh.forEach(fill); // After layout, so a terminal starts at its real size and is not resized mid-output.
   if (ws) focusPane(ws.focus);
+  renderSidebar(); // At once: the dates that refreshWorkspaces reads can take seconds.
   refreshWorkspaces();
   if (ws) autoModel(ws).then((added) => added && ws === active && !overview && showWorkspace(ws));
 }
@@ -311,6 +312,30 @@ function renderSidebar() {
   );
   if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
   document.getElementById('next-unread').disabled = ![...views.values()].some((v) => v.unread);
+  renderRecent();
+}
+
+// The projects that are not open, by name, last opened first. One click opens one on its start screen.
+let knownFolders = [];
+function renderRecent() {
+  const isOpen = (cwd) => workspaces.some((w) => w.cwd.toLowerCase() === cwd.toLowerCase());
+  const folders = Lib.sortProjects(knownFolders.filter((cwd) => !isOpen(cwd)), 'opened', projectDates, opened);
+  // Two folders with one name also show the folder they are in.
+  const all = knownFolders.map(folderName);
+  const label = (cwd) => {
+    const name = folderName(cwd);
+    return all.indexOf(name) === all.lastIndexOf(name) ? name : `${name} in ${folderName(cwd.slice(0, -name.length - 1)) || cwd}`;
+  };
+  const last = (cwd) => Math.max(projectDates[cwd]?.used || 0, opened[cwd] || 0);
+  document.getElementById('recent-label').hidden = !folders.length;
+  document.getElementById('recent').replaceChildren(...folders.map((cwd) =>
+    el('li', {}, el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) })))));
+}
+async function refreshRecent() {
+  knownFolders = await cmux.projects();
+  renderRecent();
+  projectDates = await cmux.projectDates();
+  renderRecent();
 }
 
 // ---- full access ----
@@ -941,5 +966,6 @@ setInterval(refreshWorkspaces, 15000);
   renderFullAccess();
   workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
   showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
+  refreshRecent();
   if (!workspaces.length) addWorkspace(); // Nothing is open yet, so the projects are shown straight away.
 })();
