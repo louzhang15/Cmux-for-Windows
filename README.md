@@ -13,7 +13,9 @@ npm install
 npm start
 ```
 
-Choose **New workspace**, pick a project folder, then pick what to run in the pane.
+Choose **New workspace**. The list shows every folder Claude Code has worked in, from the desktop app, an editor or a shell, with the newest session first, and the git repositories directly inside those folders. **Other folder** opens any other one. Then pick what to run in the pane.
+
+**Claude: earlier session** starts Claude on its own list of that folder's sessions, including the ones started outside this app.
 If an agent is not installed, the pane shows the install command and asks before it runs it.
 
 Each agent uses the account its own tool is signed in to. A Claude pane that finds Claude signed out starts Claude's browser sign-in first, and panes that start together share that one sign-in. Codex and Antigravity open their own sign-in screen.

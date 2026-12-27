@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('cmux', {
   init: invoke('init'),
   save: send('save'),
   pickFolder: invoke('pick-folder'),
+  projects: invoke('projects'),
   branch: invoke('branch'),
   spawn: invoke('pty:spawn'),
   write: send('pty:write'),

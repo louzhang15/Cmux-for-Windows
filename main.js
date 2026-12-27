@@ -7,13 +7,15 @@ const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
 const { shareSkills } = require('./skills');
+const { claudeProjects } = require('./projects');
 
 const AGENTS = {
   claude: {
     label: 'Claude Code',
     commands: ['claude'],
     install: 'npm install -g @anthropic-ai/claude-code',
-    args: (sessionId) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : ''}`,
+    // --resume without an id opens Claude's own list of the folder's sessions.
+    args: (sessionId, resume) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : resume ? ' --resume' : ''}`,
     fullAccess: '--dangerously-skip-permissions',
     // Codex and Antigravity open their own sign-in screen. Claude only prints "Not logged in" in small type.
     signedIn: 'auth status',
@@ -95,7 +97,7 @@ function startHookServer() {
 }
 
 // The agent is part of the shell's own command line. Typing it into a starting shell loses characters.
-function agentScript(name, sessionId, fullAccess) {
+function agentScript(name, sessionId, fullAccess, resume) {
   const a = AGENTS[name];
   const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
   const signIn = `& $c ${a.signedIn} *> $null`;
@@ -107,14 +109,14 @@ function agentScript(name, sessionId, fullAccess) {
     // Panes that start together share one sign-in: the first runs it, the others wait and then check again.
     a.signIn &&
       `if ($c) { ${signIn}; if ($LASTEXITCODE) { $m = New-Object Threading.Mutex($false, 'cmux-win-sign-in'); try { while (!$m.WaitOne(500)) {} } catch {}; try { ${signIn}; if ($LASTEXITCODE) { & $c ${a.signIn} } } finally { $m.ReleaseMutex() } } }`,
-    `if ($c) { & $c ${a.args(sessionId)} ${fullAccess ? a.fullAccess : ''} }`,
+    `if ($c) { & $c ${a.args(sessionId, resume)} ${fullAccess ? a.fullAccess : ''} }`,
     `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
   ]
     .filter(Boolean)
     .join('; ');
 }
 
-function spawnPane({ id, agent, sessionId, fullAccess, cwd, cols, rows }) {
+function spawnPane({ id, agent, sessionId, resume, fullAccess, cwd, cols, rows }) {
   if (ptys.has(id)) return;
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
@@ -127,7 +129,7 @@ function spawnPane({ id, agent, sessionId, fullAccess, cwd, cols, rows }) {
     }
   }
   const args = ['-NoLogo', '-NoExit'];
-  if (agent) args.push('-Command', agentScript(agent, sessionId, fullAccess === true));
+  if (agent) args.push('-Command', agentScript(agent, sessionId, fullAccess === true, resume === true));
   const p = pty.spawn('powershell.exe', args, {
     name: 'xterm-256color',
     cols,
@@ -190,6 +192,13 @@ ipcMain.on('save', (_e, state) => {
 ipcMain.handle('pick-folder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Folder for the workspace' });
   return r.filePaths[0];
+});
+ipcMain.handle('projects', () => {
+  try {
+    return claudeProjects({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA });
+  } catch {
+    return []; // Claude's record cannot be read. "New workspace" then opens the folder dialog.
+  }
 });
 ipcMain.handle('branch', (_e, cwd) =>
   new Promise((resolve) => {

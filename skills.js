@@ -12,6 +12,7 @@ const CLAUDE_ONLY = new Set([
 const isFolder = (dir) => !!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory();
 const list = (dir) => (isFolder(dir) ? fs.readdirSync(dir).map((name) => path.join(dir, name)) : []);
 const isSkill = (dir) => fs.existsSync(path.join(dir, 'SKILL.md'));
+const inside = (root, dir) => !path.relative(root, dir).startsWith('..') && !path.isAbsolute(path.relative(root, dir));
 const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
 
 function pluginSkills(root) {
@@ -54,7 +55,7 @@ function shareSkills(where) {
     // Only links into Claude's folders are replaced. Real folders and other links belong to the user.
     if (!fs.lstatSync(link).isSymbolicLink()) continue;
     const target = path.resolve(fs.readlinkSync(link));
-    const mine = ours.some((root) => !path.relative(root, target).startsWith('..') && !path.isAbsolute(path.relative(root, target)));
+    const mine = ours.some((root) => inside(root, target));
     const current = wanted.get(path.basename(link));
     if (mine && !(current && same(current, target))) fs.unlinkSync(link);
   }
@@ -64,4 +65,4 @@ function shareSkills(where) {
   return wanted.size;
 }
 
-module.exports = { claudeSkills, shareSkills };
+module.exports = { claudeSkills, shareSkills, inside, isFolder, list, readJson };

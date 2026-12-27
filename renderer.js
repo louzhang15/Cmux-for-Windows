@@ -35,13 +35,34 @@ function saveNow() {
 
 // ---- workspaces ----
 
-async function addWorkspace() {
-  const cwd = await cmux.pickFolder();
+const folderName = (cwd) => cwd.split(/[\\/]/).filter(Boolean).pop();
+
+function openWorkspace(cwd) {
   if (!cwd) return;
   const pane = newPane();
-  const ws = { name: cwd.split(/[\\/]/).filter(Boolean).pop(), cwd, tree: pane, focus: pane.id, branch: '' };
+  const ws = { name: folderName(cwd), cwd, tree: pane, focus: pane.id, branch: '' };
   workspaces.push(ws);
   showWorkspace(ws);
+}
+
+// Lists the folders Claude has worked in. The folder dialog is the last choice.
+async function addWorkspace() {
+  const box = document.getElementById('projects');
+  if (box.open) return box.close();
+  const folders = await cmux.projects();
+  if (!folders.length) return openWorkspace(await cmux.pickFolder());
+  const choice = (label, detail, cwd) => {
+    const open = async () => {
+      box.close();
+      openWorkspace(await cwd());
+    };
+    return el('button', { onclick: open, title: detail }, label, el('small', { textContent: detail }));
+  };
+  box.replaceChildren(
+    ...folders.map((cwd) => choice(folderName(cwd), cwd, () => cwd)),
+    choice('Other folder', 'Any folder on this computer', cmux.pickFolder)
+  );
+  if (!box.open) box.showModal();
 }
 
 function showWorkspace(ws) {
@@ -272,9 +293,12 @@ function destroyView(v) {
 }
 
 function chooser(v) {
-  const kinds = Object.keys(LABELS);
+  // "resume" starts Claude on its own list of this folder's sessions, from any terminal.
+  const labels = { ...LABELS, resume: 'Claude: earlier session' };
+  const kinds = Object.keys(labels);
   const start = (kind) => {
-    v.pane.kind = kind;
+    if (kind === 'resume') v.pane.resume = true;
+    v.pane.kind = kind === 'resume' ? 'claude' : kind;
     destroyView(v);
     const next = createView(v.ws, v.pane);
     layout();
@@ -282,7 +306,7 @@ function chooser(v) {
     focusPane(v.pane.id);
   };
   const box = el('div', { className: 'chooser' },
-    ...kinds.map((k, i) => el('button', { onclick: () => start(k) }, LABELS[k], el('kbd', { textContent: i + 1 }))));
+    ...kinds.map((k, i) => el('button', { onclick: () => start(k) }, labels[k], el('kbd', { textContent: i + 1 }))));
   box.onkeydown = (e) => {
     if (!e.ctrlKey && !e.altKey && kinds[e.key - 1]) start(kinds[e.key - 1]);
   };
@@ -381,7 +405,7 @@ function terminal(v) {
   v.running = true;
   if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, fullAccess, cwd: ws.cwd, cols: term.cols, rows: term.rows })
     .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
 }
 
