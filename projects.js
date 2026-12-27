@@ -84,16 +84,61 @@ const pushed = (cwd) =>
       resolve(err ? 0 : Number(out.trim()) * 1000 || 0));
   });
 
-// {folder: {used, pushed}} for the project list's sort orders. Only folders with a .git are asked, eight at a time.
+const run = (file, args, timeout) =>
+  new Promise((resolve) => execFile(file, args, { windowsHide: true, timeout }, (err, out) => resolve(err ? '' : out.trim())));
+
+// The user's own repositories as GitHub lists them: [{nameWithOwner, pushedAt}]. Empty without the gh program, its sign-in or the network.
+// gh uses the sign-in it already has. Asked at most once a minute.
+let asked = { at: 0, repos: [] };
+async function githubRepos() {
+  if (Date.now() - asked.at > 60000) {
+    let repos = [];
+    try {
+      repos = JSON.parse(await run('gh', ['repo', 'list', '--limit', '500', '--json', 'nameWithOwner,pushedAt'], 15000));
+    } catch {}
+    if (repos.length) asked = { at: Date.now(), repos };
+    else return asked.repos;
+  }
+  return asked.repos;
+}
+
+// "owner/name" in lower case for a GitHub address in either form, or ''.
+const repoOf = (url) => (/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url)?.[1] || '').toLowerCase();
+
+// Gives each GitHub repository one folder: {folder: {repo, pushed}}.
+// origins is [[folder, address of its origin]]. A repository with several copies gets the copy
+// whose parent folder holds the most repositories, which is where the user keeps their projects.
+function matchRepos(repos, origins) {
+  const known = new Map(repos.map((r) => [r.nameWithOwner.toLowerCase(), r]));
+  const copies = origins.map(([cwd, url]) => [cwd, known.get(repoOf(url))]).filter(([, repo]) => repo);
+  const crowd = new Map();
+  for (const [cwd] of copies) crowd.set(path.dirname(cwd), (crowd.get(path.dirname(cwd)) || 0) + 1);
+  const best = new Map();
+  for (const [cwd, repo] of copies) {
+    const now = best.get(repo);
+    if (!now || crowd.get(path.dirname(cwd)) > crowd.get(path.dirname(now))) best.set(repo, cwd);
+  }
+  return Object.fromEntries([...best].map(([repo, cwd]) => [cwd, { repo: repo.nameWithOwner.split('/')[1], pushed: Date.parse(repo.pushedAt) || 0 }]));
+}
+
+// {folder: {used, pushed, repo}} for the project list. repo is the GitHub name of a folder that holds one of the user's repositories.
+// Only folders with a .git are asked, eight at a time.
 async function projectDates(where) {
   const times = projectTimes(where);
   const dates = Object.fromEntries(times.map(([cwd, used]) => [cwd, { used, pushed: 0 }]));
   const repos = times.map(([cwd]) => cwd).filter((cwd) => fs.existsSync(path.join(cwd, '.git')));
+  const origins = [];
+  const todo = [...repos];
   const worker = async () => {
-    for (let cwd; (cwd = repos.pop()); ) dates[cwd].pushed = await pushed(cwd);
+    for (let cwd; (cwd = todo.pop()); ) {
+      dates[cwd].pushed = await pushed(cwd);
+      origins.push([cwd, await run('git', ['-C', cwd, 'config', '--get', 'remote.origin.url'], 8000)]);
+    }
   };
-  await Promise.all(Array.from({ length: 8 }, worker));
+  const [github] = await Promise.all([githubRepos(), ...Array.from({ length: 8 }, worker)]);
+  origins.sort((a, b) => repos.indexOf(a[0]) - repos.indexOf(b[0])); // the workers finish in any order
+  for (const [cwd, found] of Object.entries(matchRepos(github, origins))) Object.assign(dates[cwd], found);
   return dates;
 }
 
-module.exports = { knownProjects, projectDates };
+module.exports = { knownProjects, projectDates, matchRepos };

@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { knownProjects } = require('../projects');
+const { knownProjects, matchRepos } = require('../projects');
 
 test('the folders the agents have worked in are listed, newest Claude session first', (t) => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-projects-')));
@@ -51,4 +51,16 @@ test('the folders the agents have worked in are listed, newest Claude session fi
   // A broken record of one tool leaves the other tools' folders.
   fs.writeFileSync(path.join(where.appData, 'Antigravity', 'User', 'globalStorage', 'storage.json'), '{');
   assert.deepEqual(knownProjects(where), [moved, unlisted, newer, older, never, trusted, quoted, repo]);
+});
+
+test('each GitHub repository gets one folder, the copy that sits with the other projects', () => {
+  const repos = [{ nameWithOwner: 'me/Turret', pushedAt: '2026-12-26T21:41:23Z' }, { nameWithOwner: 'me/Drone', pushedAt: '2026-12-01T00:00:00Z' }, { nameWithOwner: 'me/Empty', pushedAt: '' }];
+  const found = matchRepos(repos, [
+    ['C:\\old\\Turret', 'https://github.com/me/Turret.git'],
+    ['C:\\apps\\Turret', 'https://github.com/ME/turret'],
+    ['C:\\apps\\drone-copy', 'git@github.com:me/Drone.git'],
+    ['C:\\apps\\theirs', 'https://github.com/other/Turret.git'],
+    ['C:\\apps\\plain', ''],
+  ]);
+  assert.deepEqual(found, { 'C:\\apps\\Turret': { repo: 'Turret', pushed: Date.parse('2026-12-26T21:41:23Z') }, 'C:\\apps\\drone-copy': { repo: 'Drone', pushed: Date.parse('2026-12-01T00:00:00Z') } });
 });

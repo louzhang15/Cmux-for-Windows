@@ -186,7 +186,9 @@ async function addWorkspace(v) {
     };
     box.querySelectorAll('button').forEach((b) => b.remove());
     box.append(
-      ...Lib.sortProjects(folders, order.value, projectDates, opened).map((cwd) => choice(folderName(cwd) + (!v && workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd, when(cwd))),
+      // The user's GitHub repositories first, under their GitHub names. Then the other folders.
+      ...[true, false].flatMap((repo) => Lib.sortProjects(folders.filter((cwd) => !!d(cwd).repo === repo), order.value, projectDates, opened))
+        .map((cwd) => choice((d(cwd).repo || folderName(cwd)) + (!v && workspaces.some((w) => same(w.cwd, cwd)) ? ' (open)' : ''), cwd, () => cwd, when(cwd))),
       other);
     search.oninput();
   };
@@ -319,17 +321,22 @@ function renderSidebar() {
 let knownFolders = [];
 function renderRecent() {
   const isOpen = (cwd) => workspaces.some((w) => w.cwd.toLowerCase() === cwd.toLowerCase());
-  const folders = Lib.sortProjects(knownFolders.filter((cwd) => !isOpen(cwd)), 'opened', projectDates, opened);
+  // With GitHub reachable, the list is the user's repositories under their GitHub names. Other folders stay in the list at the top left.
+  const github = knownFolders.filter((cwd) => projectDates[cwd]?.repo);
+  const listed = github.length ? github : knownFolders;
+  const folders = Lib.sortProjects(listed.filter((cwd) => !isOpen(cwd)), 'opened', projectDates, opened);
   // Two folders with one name also show the folder they are in.
-  const all = knownFolders.map(folderName);
+  const all = listed.map(folderName);
   const label = (cwd) => {
     const name = folderName(cwd);
+    if (projectDates[cwd]?.repo) return projectDates[cwd].repo;
     return all.indexOf(name) === all.lastIndexOf(name) ? name : `${name} in ${folderName(cwd.slice(0, -name.length - 1)) || cwd}`;
   };
+  document.getElementById('recent-label').textContent = github.length ? 'Your GitHub projects' : 'Recent projects';
   const last = (cwd) => Math.max(projectDates[cwd]?.used || 0, opened[cwd] || 0);
   document.getElementById('recent-label').hidden = !folders.length;
   document.getElementById('recent').replaceChildren(...folders.map((cwd) =>
-    el('li', {}, el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) })))));
+    el('li', {}, el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) || (projectDates[cwd]?.pushed ? `pushed ${Lib.ago(projectDates[cwd].pushed)}` : '') })))));
 }
 async function refreshRecent() {
   knownFolders = await cmux.projects();

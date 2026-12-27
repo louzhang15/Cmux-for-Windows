@@ -105,7 +105,8 @@ const Lib = {
     const name = (cwd) => cwd.split(/[\\/]/).filter(Boolean).pop().toLowerCase();
     const time = (cwd) => (by === 'pushed' ? dates[cwd]?.pushed || 0 : Math.max(dates[cwd]?.used || 0, opened[cwd] || 0));
     if (by === 'name') return [...folders].sort((a, b) => name(a).localeCompare(name(b)));
-    return [...folders].sort((a, b) => time(b) - time(a)); // sort is stable
+    // Folders never opened follow in the order of their last push.
+    return [...folders].sort((a, b) => time(b) - time(a) || (dates[b]?.pushed || 0) - (dates[a]?.pushed || 0)); // sort is stable
   },
 
   noticeState(message) {
