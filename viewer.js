@@ -10,7 +10,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 document.body.append(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x16181d);
+scene.background = new THREE.Color(0x161b22);
 const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
 const light = new THREE.DirectionalLight(0xffffff, 2.2);
 camera.add(light); // The light follows the view, so no side of the part is black.

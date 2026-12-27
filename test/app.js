@@ -74,9 +74,9 @@ const { start, until, sleep } = require('./driver');
     const cols = await app.run('views.get("p1").term.cols');
     await app.run('showWorkspace(workspaces[1])');
     await until(() => app.run('document.querySelectorAll("#strip .thumb").length === 1 && !document.getElementById("strip").hidden'), 'strip with the other terminal');
-    assert.equal(await app.run('[...document.querySelector("#strip .cap").children].map((c) => c.textContent).join("|")'), 'one|Terminal|');
+    assert.equal(await app.run('[...document.querySelector("#strip .cap").children].map((c) => c.textContent).join("|")'), 'one|Terminal||');
     await app.run('setStatus(views.get("p1"), { state: "working", message: "cut the hole" })');
-    assert.equal(await app.run('document.querySelector("#strip .cap .status").textContent'), 'Working: cut the hole');
+    assert.equal(await app.run('[...document.querySelector("#strip .cap").children].map((c) => c.textContent).join("|")'), 'one|Terminal|Working|cut the hole');
     await app.run('setStatus(views.get("p1"), { state: null, message: "" })');
     await app.run('document.getElementById("overview").click()');
     assert.equal(await app.run('document.querySelectorAll(".overview .thumb").length'), 2); // the terminal, and project two, which has none
@@ -135,6 +135,9 @@ const { start, until, sleep } = require('./driver');
 
     await app.key('D', 10, 68);
     assert.equal(await app.run('Lib.leaves(active.tree).length'), 2);
+    // A click on the start screen's heading must leave the number keys working.
+    const [hx, hy] = await app.run('(() => { const b = focusedView().el.querySelector(".chooser h2").getBoundingClientRect(); return [b.x + 20, b.y + 10]; })()');
+    for (const type of ['mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, x: hx, y: hy, button: 'left', clickCount: 1 });
     await app.key('4', 0, 52);
     await has('my project>');
     await app.key('E', 10, 69);

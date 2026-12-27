@@ -15,6 +15,28 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children);
   return node;
 };
+// Line drawings for the buttons of a pane's title bar, on a 24 by 24 grid.
+const ICONS = {
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
+  right: 'M4 5h16v14H4zM12 5v14',
+  down: 'M4 5h16v14H4zM4 12h16',
+  close: 'M7 7l10 10M17 7L7 17',
+};
+const icon = (name) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'path')));
+  svg.firstChild.setAttribute('d', ICONS[name]);
+  return svg;
+};
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// The small colored square that says which agent something belongs to.
+const mark = (node, kind) => {
+  if (AGENTS.includes(kind)) node.dataset.kind = kind;
+  else delete node.dataset.kind;
+  return node;
+};
 const focusedView = () => active && views.get(active.focus);
 const newPane = () => ({ id: crypto.randomUUID(), kind: 'choose' });
 const isAgent = (v) => v.running && AGENTS.includes(v.pane.kind);
@@ -205,6 +227,7 @@ function renderSidebar() {
         button.append(status);
         if (top.message) button.append(el('span', { className: 'meta', textContent: top.message }));
       }
+      button.dataset.state = top?.state || '';
       button.classList.toggle('unread', agents.some((v) => v.unread));
       button.setAttribute('aria-current', ws === active);
       const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
@@ -247,6 +270,9 @@ function renderFullAccess() {
 
 // ---- layout ----
 
+const CAPTION = 31; // height of a tile's caption with its line, as style.css sets it
+const STRIP_TILE = 224; // width of a tile's picture in the strip: the strip's 248 less its line, its padding and the tile's border
+
 function layout() {
   document.getElementById('new-workspace').textContent = `${active ? active.name : 'Choose a project'} \u25BE`;
   document.getElementById('overview').setAttribute('aria-pressed', overview);
@@ -277,35 +303,37 @@ function layout() {
     const idle = workspaces.filter((ws) => !small.some((v) => v.ws === ws));
     const { width, height } = stage.getBoundingClientRect();
     const sizes = [...small.map((v) => v.full), ...idle.map(() => ({ w: 800, h: 500 }))];
-    const { cellW, cellH } = Lib.grid(sizes, width - 20, height - 20, 10, 26);
-    const scale = ({ w, h }) => Math.min(1, cellW / w, (cellH - 26) / h);
+    const cell = Lib.grid(sizes, width - 14, height - 14, 10, CAPTION + 2);
+    // Every tile gets the same size: as wide as its cell, and as high as the highest picture needs.
+    const w = Math.floor(cell.cellW);
+    const h = Math.min(Math.floor(cell.cellH), CAPTION + 2 + Math.max(...sizes.map((s) => s.h * Math.min(1, (w - 2) / s.w, (cell.cellH - CAPTION - 2) / s.h))));
     const tiles = [
-      ...small.map((v) => thumb(v, scale(v.full))),
+      ...small.map((v) => thumb(v, { w, h })),
       ...idle.map((ws) => {
-        const k = scale({ w: 800, h: 500 });
-        const t = el('button', { className: 'thumb off', onclick: () => showWorkspace(ws) }, el('b', { textContent: ws.name }), 'Not started yet. Click to open.');
-        Object.assign(t.style, { width: 800 * k + 'px', height: 500 * k + 26 + 'px' });
+        const t = el('button', { className: 'thumb off', onclick: () => showWorkspace(ws) }, el('b', { textContent: ws.name }), 'Nothing is running here yet. Click to open it.');
+        Object.assign(t.style, { width: w + 'px', height: h + 'px' });
         return t;
       }),
     ];
-    stage.append(el('div', { className: 'overview' }, ...(tiles.length ? tiles : [el('div', { className: 'empty', textContent: 'No project is open yet.' })])));
+    stage.append(el('div', { className: 'overview' }, ...(tiles.length ? tiles : [el('div', { className: 'empty', textContent: 'No project is open yet. Choose one at the top left.' })])));
   } else {
-    const tiles = small.map((v) => thumb(v, 214 / v.full.w));
+    // A tall pane would fill the strip, so its picture is at most 150 high.
+    const tiles = small.map((v) => thumb(v, { w: STRIP_TILE + 2, h: Math.min(150, v.full.h * STRIP_TILE / v.full.w) + CAPTION + 2 }));
     // Left alone when nothing changed, because taking a terminal out of the page and back resets its scroll position.
     if (tiles.length !== strip.children.length || tiles.some((t, i) => t !== strip.children[i])) strip.replaceChildren(...tiles);
     strip.hidden = !small.length;
-    if (!active) stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left.' }));
+    if (!active) stage.append(el('div', { className: 'empty', textContent: 'Choose a project at the top left to start.' }));
   }
   old.forEach((n) => n.remove());
   for (const [id, v] of views) v.el.classList.toggle('hidden', !inMain.has(id) && !small.includes(v));
   save();
 }
 
-// A small live copy of a terminal. A click zooms it in.
-function thumb(v, k) {
+// A small live copy of a terminal in a tile of the given size. A click zooms it in.
+function thumb(v, box) {
   if (!v.thumb) {
     v.thumb = el('div', { className: 'thumb', tabIndex: 0, onclick: () => zoom(v) },
-      el('div', { className: 'cap' }, el('b', {}), el('span', {}), el('span', { className: 'status' })),
+      el('div', { className: 'cap' }, el('b', {}), el('span', { className: 'kind' }), el('span', { className: 'status' }), el('span', { className: 'msg' })),
       el('div', { className: 'mini', inert: true }));
     v.thumb.setAttribute('role', 'button');
     v.thumb.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && zoom(v);
@@ -313,6 +341,8 @@ function thumb(v, k) {
   const mini = v.thumb.lastChild;
   if (v.el.parentNode !== mini) mini.append(v.el);
   const { w, h } = v.full;
+  const k = Math.min(1, (box.w - 2) / w, (box.h - CAPTION - 2) / h);
+  Object.assign(v.thumb.style, { width: box.w + 'px', height: box.h + 'px' });
   Object.assign(v.el.style, { left: '0', top: '0', width: w + 'px', height: h + 'px', transform: `scale(${k})` });
   Object.assign(mini.style, { width: w * k + 'px', height: h * k + 'px' });
   caption(v);
@@ -320,13 +350,14 @@ function thumb(v, k) {
 }
 
 function caption(v) {
-  const [name, kind, status] = v.thumb.firstChild.children;
+  const [name, kind, status, message] = v.thumb.firstChild.children;
   name.textContent = v.ws.name;
-  kind.textContent = LABELS[v.pane.kind];
-  // With the agent's latest message, so the view of all terminals says what each one is doing.
-  status.textContent = v.state ? [STATES[v.state], v.message].filter(Boolean).join(': ') : '';
-  status.title = status.textContent;
+  mark(kind, v.pane.kind).textContent = LABELS[v.pane.kind];
+  status.textContent = STATES[v.state] || '';
   status.dataset.state = v.state || '';
+  // The agent's latest message, so the view of all terminals says what each one is doing.
+  message.textContent = v.state ? v.message || '' : '';
+  v.thumb.title = [v.ws.name, LABELS[v.pane.kind], status.textContent, message.textContent].filter(Boolean).join(', ');
   v.thumb.classList.toggle('unread', !!v.unread);
   v.thumb.setAttribute('aria-label', `Zoom in on ${LABELS[v.pane.kind]} in ${v.ws.name}`);
 }
@@ -436,25 +467,31 @@ function nextUnread() {
 // ---- panes ----
 
 function createView(ws, pane) {
-  const button = (text, title, fn) => {
-    const b = el('button', { textContent: text, title, onclick: fn });
+  const button = (name, title, fn) => {
+    const b = el('button', { title, onclick: fn }, icon(name));
     b.setAttribute('aria-label', title);
     return b;
   };
   const body = el('div', { className: 'body' });
   const root = el('section', { className: 'pane' },
     el('header', {},
-      el('span', { className: 'title', textContent: LABELS[pane.kind] || 'New pane' }),
+      mark(el('span', { className: 'title', textContent: LABELS[pane.kind] || 'New pane' }), pane.kind),
       el('span', { className: 'status' }),
-      button('Right', 'Split right (Ctrl+Shift+D)', () => splitPane(pane.id, 'row')),
-      button('Down', 'Split down (Ctrl+Shift+E)', () => splitPane(pane.id, 'col')),
-      button('×', 'Close pane (Ctrl+Shift+W)', () => closePane(pane.id))),
+      button('right', 'Split right (Ctrl+Shift+D)', () => splitPane(pane.id, 'row')),
+      button('down', 'Split down (Ctrl+Shift+E)', () => splitPane(pane.id, 'col')),
+      button('close', 'Close pane (Ctrl+Shift+W)', () => closePane(pane.id))),
     body);
   const v = { pane, ws, el: root, body };
   views.set(pane.id, v);
   root.addEventListener('focusin', () => {
     if (active?.focus !== pane.id) focusPane(pane.id);
     else markRead(v);
+  });
+  // A click on a part that takes no keyboard focus, such as the title bar or the start screen's heading, still selects the pane.
+  root.addEventListener('mousedown', (e) => {
+    if (e.target.closest('button, select, input, textarea, .term, webview, iframe')) return;
+    e.preventDefault();
+    focusPane(pane.id);
   });
   stage.append(root);
   return v;
@@ -484,10 +521,9 @@ function destroyView(v) {
 }
 
 function chooser(v) {
-  // An "earlier session" choice starts the agent on its own list of past sessions, from any terminal.
-  const { model, ...first } = LABELS; // The 3D model choice is last, so the older number keys stay as they were.
-  const labels = { ...first, ...Object.fromEntries(AGENTS.map((a) => [`${a}:resume`, `${LABELS[a]}: earlier session`])), model };
-  const kinds = Object.keys(labels);
+  // The number keys, in this order. An "earlier session" choice starts the agent on its own list of past sessions.
+  const kinds = [...AGENTS, 'shell', 'browser', ...AGENTS.map((a) => `${a}:resume`), 'model'];
+  const makers = { claude: 'Claude Code, by Anthropic', codex: 'Codex, by OpenAI', gemini: 'Antigravity, by Google' };
   const start = async (choice) => {
     if (v.pane.kind !== 'choose') return; // A second key press while the first choice is starting.
     const [kind, resume] = choice.split(':');
@@ -498,8 +534,15 @@ function chooser(v) {
     destroyView(v);
     showWorkspace(v.ws);
   };
+  const choice = (kind, className, ...children) =>
+    el('button', { className, onclick: () => start(kind) }, ...children, el('kbd', { textContent: kinds.indexOf(kind) + 1 }));
   const box = el('div', { className: 'chooser' },
-    ...kinds.map((k, i) => el('button', { onclick: () => start(k) }, labels[k], el('kbd', { textContent: i + 1 }))));
+    el('h2', { textContent: 'What should run in this pane?' }),
+    el('p', { textContent: `It starts in the ${v.ws.name} project.` }),
+    el('div', { className: 'agents' }, ...AGENTS.map((a) => el('div', { className: 'agent' },
+      choice(a, 'start', mark(el('b', { textContent: LABELS[a] }), a), el('small', { textContent: makers[a] })),
+      choice(`${a}:resume`, 'again', 'Pick up an earlier session')))),
+    el('div', { className: 'others' }, ...['shell', 'browser', 'model'].map((kind) => choice(kind, '', LABELS[kind]))));
   box.onkeydown = (e) => {
     if (!e.ctrlKey && !e.altKey && kinds[e.key - 1]) start(kinds[e.key - 1]);
   };
@@ -614,7 +657,7 @@ function terminal(v) {
     scrollback: 5000,
     windowsPty: { backend: 'conpty', buildNumber: env.build },
     linkHandler: { activate: openLink },
-    theme: { background: '#16181d', foreground: '#e3e6ec', selectionBackground: '#3d5a80' },
+    theme: { background: css('--pane'), foreground: css('--text'), selectionBackground: '#34507a' },
   }));
   v.fit = new FitAddon.FitAddon();
   term.loadAddon(v.fit);
@@ -671,7 +714,7 @@ function terminal(v) {
   v.observer.observe(box);
 
   v.running = true;
-  const speak = el('button', { textContent: 'Speak', title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) });
+  const speak = el('button', { title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) }, icon('mic'), 'Speak');
   speak.setAttribute('aria-label', speak.title);
   v.el.querySelector('.status').after(speak);
   if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');

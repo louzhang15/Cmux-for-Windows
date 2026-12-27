@@ -1,94 +1,183 @@
+/* Colors of a workshop at night: a dark table, steel plates, layout blue for what is selected.
+   Round dots are an agent's state. Small squares say which agent it is. */
 :root {
   color-scheme: dark;
-  --bg: #16181d;
-  --panel: #1e2128;
-  --raised: #2a2e37;
-  --line: #333844;
-  --text: #e3e6ec;
-  --dim: #9aa2b1;
-  --blue: #4c9dff;
-  --amber: #f0b252;
-  --green: #62c58b;
+  --sheet: #0e1217;
+  --pane: #161b22;
+  --plate: #1c222b;
+  --raised: #27303c;
+  --rule: #323d4c;
+  --text: #e9ecf1;
+  --dim: #98a4b5;
+  --blue: #62a0ff;
+  --amber: #e3b45c;
+  --green: #63c794;
+  --claude: #d97757;
+  --codex: #dfe5ee;
+  --gemini: #a78bfa;
+  /* Bahnschrift is the DIN lettering of engineering drawings, and Windows ships it. */
+  --ui: Bahnschrift, "Segoe UI Variable Text", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* A rule such as "display: block" would otherwise show a hidden element. */
-body { margin: 0; height: 100vh; display: flex; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", sans-serif; }
-button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; }
+body { margin: 0; height: 100vh; display: flex; overflow: hidden; background: var(--sheet); color: var(--text); font: 13px/1.45 var(--ui); font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 7px; cursor: pointer; }
 button:hover:enabled { background: var(--raised); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
-button:disabled { color: #697080; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .thumb:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
+button:disabled { color: #66717f; cursor: default; }
+svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-thumb { background: var(--rule) padding-box; border: 3px solid transparent; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background-color: #45536a; }
 
-#sidebar { width: 232px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); border-right: 1px solid var(--line); }
-#sidebar > button { padding: 7px 10px; border-color: var(--line); text-align: left; }
-#full-access[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
+/* ---- sidebar ---- */
+#sidebar { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--plate); border-right: 1px solid var(--rule); }
+#sidebar > button, .pair button { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-color: var(--rule); text-align: left; }
+#new-workspace { padding: 11px 12px; overflow: hidden; font-size: 16px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; background: var(--raised); }
+#new-workspace:hover:enabled { border-color: var(--blue); }
 .pair { display: flex; gap: 6px; }
-.pair button { flex: 1; padding: 7px 10px; border-color: var(--line); text-align: left; }
-#workspaces { flex: 1; margin: 0; padding: 0; list-style: none; overflow-y: auto; }
-#workspaces li { position: relative; margin-bottom: 2px; }
-.ws { width: 100%; padding: 8px 28px 8px 10px; text-align: left; border-left: 3px solid transparent; }
+.pair button { flex: 1; }
+#overview[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
+#full-access { color: var(--dim); }
+#full-access[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); background: rgba(227, 180, 92, 0.1); }
+#workspaces { flex: 1; margin: 6px 0; padding: 0; list-style: none; overflow-y: auto; }
+#workspaces li { position: relative; margin-bottom: 3px; }
+.ws { position: relative; width: 100%; padding: 8px 30px 8px 30px; text-align: left; border-radius: 9px; }
+.ws::before { content: ''; position: absolute; left: 12px; top: 15px; width: 8px; height: 8px; border: 1.5px solid #66717f; border-radius: 50%; }
+.ws[data-state="working"]::before { background: var(--green); border-color: var(--green); }
+.ws[data-state="needs"]::before { background: var(--amber); border-color: var(--amber); }
+.ws[data-state="done"]::before { background: var(--blue); border-color: var(--blue); }
 .ws[aria-current="true"] { background: var(--raised); }
-.ws.unread { border-left-color: var(--blue); }
+.ws.unread { box-shadow: inset 3px 0 0 var(--blue); }
 .ws span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws .name { font-weight: 600; }
+.ws .name { font-size: 14px; font-weight: 600; }
 .ws .meta { color: var(--dim); font-size: 12px; }
-.pr { display: block; padding: 0 10px 6px 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--blue); font-size: 12px; }
-.ws-close { position: absolute; top: 6px; right: 4px; width: 22px; height: 22px; padding: 0; color: var(--dim); }
+.pr { display: block; padding: 0 10px 6px 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--blue); font-size: 12px; }
+.ws-close { position: absolute; top: 7px; right: 5px; width: 22px; height: 22px; padding: 0; color: var(--dim); opacity: 0; }
+#workspaces li:hover .ws-close, .ws-close:focus-visible { opacity: 1; }
 
-#stage { position: relative; flex: 1; min-width: 0; }
-.pane { position: absolute; display: flex; flex-direction: column; border: 2px solid var(--line); background: var(--bg); }
+/* ---- panes ---- */
+#stage { position: relative; flex: 1; min-width: 0; margin: 3px; }
+/* The clear border is the gap between panes. The line around a pane is drawn by ::after, above its content. */
+.pane { position: absolute; display: flex; flex-direction: column; overflow: hidden; background: var(--pane) padding-box; border: 3px solid transparent; border-radius: 12px; }
+.pane::after, .pane.focused::before { content: ''; position: absolute; z-index: 4; inset: 0; pointer-events: none; border: 1px solid var(--rule); border-radius: 9px; }
 .pane.hidden, .bar.hidden { visibility: hidden; }
-.pane.focused { border-color: #5a6274; }
-.pane.unread { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
-.pane > header { display: flex; align-items: center; gap: 6px; height: 28px; flex: none; padding: 0 4px 0 8px; background: var(--panel); }
-.pane > header button { padding: 1px 7px; color: var(--dim); font-size: 12px; }
-.title { font-weight: 600; }
+.pane.focused::after { border-color: #4b5a70; }
+/* The focused pane wears the corner marks of a selected view in a CAD program. */
+.pane.focused::before {
+  border: 2px solid var(--blue);
+  -webkit-mask: linear-gradient(#000 0 0) left top / 20px 20px no-repeat, linear-gradient(#000 0 0) right top / 20px 20px no-repeat,
+    linear-gradient(#000 0 0) left bottom / 20px 20px no-repeat, linear-gradient(#000 0 0) right bottom / 20px 20px no-repeat;
+}
+.pane.unread::after { border: 2px solid var(--blue); }
+.pane > header { display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 5px 0 12px; background: var(--plate); border-bottom: 1px solid var(--rule); }
+.pane > header button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: var(--dim); font-size: 12px; }
+.pane > header button:hover:enabled { color: var(--text); }
+.title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+[data-kind]::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 2px; background: #66717f; }
+[data-kind="claude"]::before { background: var(--claude); }
+[data-kind="codex"]::before { background: var(--codex); }
+[data-kind="gemini"]::before { background: var(--gemini); }
 .status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 12px; }
 .status[data-state="working"] { color: var(--green); }
 .status[data-state="needs"] { color: var(--amber); }
 .status[data-state="done"] { color: var(--blue); }
+header .status[data-state]:not([data-state=""])::before, .cap .status[data-state]:not([data-state=""])::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+header .status[data-state="working"]::before, .cap .status[data-state="working"]::before { animation: working 1.4s ease-in-out infinite; }
+@keyframes working { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+.pick { max-width: 160px; height: 24px; padding: 0 5px; font: inherit; font-size: 12px; color: var(--text); background: var(--pane); border: 1px solid var(--rule); border-radius: 6px; }
 .body { flex: 1; min-height: 0; position: relative; }
-.term { position: absolute; inset: 4px 0 2px 6px; }
-.chooser { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; overflow: auto; }
-.chooser button { width: 220px; padding: 9px 12px; text-align: left; border-color: var(--line); }
-.chooser kbd { float: right; color: var(--dim); font: inherit; }
-#projects, #skills, #help { width: 460px; max-height: 80vh; padding: 8px; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-#projects { position: fixed; inset: 44px auto auto 8px; margin: 0; }
-#skills, #help { width: 560px; }
-#skills p { margin: 2px 4px 8px; color: var(--dim); }
-#help { padding: 8px 20px 16px; }
-#help li { margin-bottom: 8px; }
-#help form button { padding: 6px 14px; border-color: var(--line); }
-#projects::backdrop { background: transparent; }
-#projects input, #skills input { width: 100%; margin-bottom: 6px; padding: 7px 10px; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
-#new-workspace { font-weight: 600; }
-#projects button, #skills button { display: block; width: 100%; padding: 7px 10px; text-align: left; }
-#projects small, #skills small { display: block; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
-#skills small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
-.browser { height: 100%; display: flex; flex-direction: column; }
-.browser form { display: flex; gap: 4px; padding: 4px; }
-.browser input { flex: 1; min-width: 0; padding: 4px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
-.browser webview { flex: 1; background: #fff; }
-.model { height: 100%; display: flex; flex-direction: column; }
-.model select { margin: 4px; padding: 4px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
-.model iframe { flex: 1; min-height: 0; border: 0; }
-.compose { position: absolute; z-index: 2; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: flex-end; padding: 6px; background: var(--panel); border: 1px solid var(--blue); border-radius: 8px; }
-.compose textarea { flex: 1; min-width: 0; padding: 6px 8px; resize: none; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
-.compose button { padding: 6px 12px; border-color: var(--line); }
-.pick { max-width: 150px; padding: 1px 4px; font: inherit; font-size: 12px; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
-#overview[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
-#strip { width: 232px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
-#strip[hidden] { display: none; }
-.overview { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 10px; padding: 10px; overflow: auto; }
-.thumb { flex: none; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.thumb:hover, .thumb:focus-visible { border-color: var(--blue); outline: none; }
-.thumb.unread { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
-.thumb.off { display: grid; place-content: center; padding: 10px; color: var(--dim); text-align: center; }
-.cap { display: flex; gap: 6px; height: 24px; align-items: center; padding: 0 8px; overflow: hidden; white-space: nowrap; background: var(--panel); font-size: 12px; }
-.mini { position: relative; overflow: hidden; }
-.mini .pane { left: 0; top: 0; transform-origin: 0 0; }
-.bar { position: absolute; z-index: 5; }
-.bar.row { width: 8px; margin-left: -4px; cursor: col-resize; }
-.bar.col { height: 8px; margin-top: -4px; cursor: row-resize; }
+.term { position: absolute; inset: 6px 0 2px 10px; }
+.bar { position: absolute; z-index: 5; border-radius: 3px; }
+.bar.row { width: 6px; margin-left: -3px; cursor: col-resize; }
+.bar.col { height: 6px; margin-top: -3px; cursor: row-resize; }
 .bar:hover { background: var(--blue); }
 body.dragging webview { pointer-events: none; }
-.empty { height: 100%; display: grid; place-content: center; color: var(--dim); }
+.empty { height: 100%; display: grid; place-content: center; padding: 24px; color: var(--dim); font-size: 15px; text-align: center; }
+
+/* ---- the start screen of a new pane ---- */
+/* "safe" keeps the heading reachable when the pane is too low for the whole list. */
+.chooser { height: 100%; overflow: auto; display: grid; grid-template-columns: minmax(0, 600px); place-content: safe center; gap: 12px; padding: 20px; }
+.chooser h2 { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.15; }
+.chooser p { margin: -6px 0 6px; color: var(--dim); }
+.agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.agent { display: grid; grid-template-rows: 1fr auto; gap: 2px; }
+.chooser button { position: relative; text-align: left; }
+.agent .start { display: grid; gap: 3px; align-content: start; padding: 13px 14px; background: var(--plate); border-color: var(--rule); border-radius: 11px; }
+.agent .start:hover:enabled, .others button:hover:enabled { border-color: var(--blue); }
+.agent .start b { font-size: 17px; font-weight: 600; }
+.agent .start small { color: var(--dim); font-size: 12px; }
+.agent .again { padding: 6px 14px; color: var(--dim); font-size: 12px; }
+.others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.others button { flex: 1; min-width: 110px; padding: 9px 14px; border-color: var(--rule); border-radius: 9px; }
+.chooser kbd { position: absolute; top: 8px; right: 10px; min-width: 18px; padding: 0 4px; color: var(--dim); font: inherit; font-size: 11px; text-align: center; border: 1px solid var(--rule); border-radius: 4px; }
+.again kbd, .others kbd { top: 50%; transform: translateY(-50%); }
+
+/* ---- panels ---- */
+dialog { color: var(--text); background: var(--plate); border: 1px solid var(--rule); border-radius: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55); }
+dialog::backdrop { background: rgba(8, 10, 13, 0.55); }
+#projects, #skills { width: 480px; max-height: 80vh; padding: 8px; overflow: auto; }
+#projects { position: fixed; inset: 58px auto auto 10px; margin: 0; }
+#projects::backdrop { background: transparent; }
+#skills { width: 580px; }
+#skills p { margin: 4px 6px 10px; color: var(--dim); }
+#projects input, #skills input { width: 100%; margin-bottom: 6px; padding: 8px 10px; font: inherit; color: inherit; background: var(--pane); border: 1px solid var(--rule); border-radius: 8px; }
+#projects button, #skills button { display: block; width: 100%; padding: 8px 10px; font-weight: 600; text-align: left; border-radius: 8px; }
+#projects small, #skills small { display: block; overflow: hidden; color: var(--dim); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+#skills small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+#help { width: 620px; max-height: 86vh; padding: 22px 28px 20px; overflow: auto; }
+#help h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
+#help ul { margin: 0 0 16px; padding: 0; list-style: none; }
+#help li { margin-bottom: 10px; padding-left: 14px; border-left: 2px solid var(--rule); }
+#help form button { padding: 7px 16px; border-color: var(--rule); }
+
+/* ---- browser, 3D model, Speak box ---- */
+.browser { height: 100%; display: flex; flex-direction: column; }
+.browser form { display: flex; gap: 4px; padding: 6px; }
+.browser input { flex: 1; min-width: 0; padding: 5px 9px; font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--rule); border-radius: 7px; }
+.browser webview { flex: 1; background: #fff; }
+.browser webview:not([src]) { background: none; }
+.model { height: 100%; display: flex; flex-direction: column; }
+.model select { margin: 6px; padding: 5px 8px; font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--rule); border-radius: 7px; }
+.model iframe { flex: 1; min-height: 0; border: 0; }
+.compose { position: absolute; z-index: 2; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; align-items: flex-end; padding: 7px; background: var(--plate); border: 1px solid #4b5a70; border-radius: 11px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+.compose textarea { flex: 1; min-width: 0; padding: 7px 9px; resize: none; font: inherit; font-size: 14px; color: inherit; background: var(--pane); border: 1px solid var(--rule); border-radius: 7px; }
+.compose button { padding: 7px 14px; font-weight: 600; color: #0e1217; background: var(--blue); }
+.compose button:hover:enabled { background: #86b6ff; }
+
+/* ---- all terminals, and the strip of the other projects ---- */
+#strip { width: 248px; flex: none; display: flex; flex-direction: column; gap: 10px; padding: 10px; overflow: hidden auto; background: var(--plate); border-left: 1px solid var(--rule); }
+.overview { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; gap: 10px; padding: 7px; overflow: auto; }
+.thumb { flex: none; container-type: inline-size; overflow: hidden; background: var(--pane); border: 1px solid var(--rule); border-radius: 10px; cursor: pointer; }
+.thumb:hover { border-color: var(--blue); }
+.thumb.unread { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.thumb.off { display: grid; place-content: center; gap: 4px; padding: 10px; color: var(--dim); text-align: center; border-style: dashed; }
+.thumb.off b { color: var(--text); font-size: 15px; }
+.cap { display: flex; gap: 10px; height: 30px; align-items: center; padding: 0 10px; overflow: hidden; white-space: nowrap; background: var(--plate); border-bottom: 1px solid var(--rule); font-size: 12px; }
+.cap b { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; }
+.cap .kind { flex: none; color: var(--dim); }
+.cap .kind::before { margin-right: 6px; }
+.cap .status { flex: none; }
+.cap .msg { flex: 1; min-width: 0; overflow: hidden; color: var(--dim); text-overflow: ellipsis; }
+/* A narrow tile, such as one in the strip, shows the project, the agent's square and the state. */
+@container (max-width: 330px) {
+  .cap .kind { font-size: 0; }
+  .cap .kind:not([data-kind]), .cap .msg { display: none; }
+  .cap .kind::before { margin-right: 0; }
+  .cap .status { margin-left: auto; }
+}
+.mini { position: relative; margin: 0 auto; overflow: hidden; }
+.mini .pane { left: 0; top: 0; transform-origin: 0 0; }
+
+/* A narrow pane keeps room for the agent's state: Speak shows its icon only. */
+.pane { container-type: inline-size; }
+@container (max-width: 520px) {
+  .pane > header button[title^="Say"] { font-size: 0; gap: 0; }
+}
+
+/* A narrow window gives its width to the open project. The other terminals stay one click away in All terminals. */
+@media (max-width: 1000px) {
+  #strip { display: none; }
+  #sidebar { width: 208px; }
+}

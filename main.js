@@ -300,7 +300,7 @@ function createWindow() {
     minHeight: 400,
     title: 'cmux for Windows',
     icon,
-    backgroundColor: '#16181d',
+    backgroundColor: '#0e1217',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, webviewTag: true },
   });
   win.loadFile('index.html');
@@ -338,10 +338,16 @@ function createWindow() {
       if (response === 1) return;
     }
     quitting = true;
-    for (const id of [...ptys.keys()]) killPane(id);
-    // node-pty needs a moment to end the whole process tree of each pane.
-    setTimeout(() => app.quit(), 600);
+    quit();
   });
+}
+
+// Stops every pane first. node-pty needs a moment to end the process tree of each one,
+// and an app that quits with a pane still running can crash or hang on its way out.
+function quit() {
+  const wait = ptys.size ? 600 : 0;
+  for (const id of [...ptys.keys()]) killPane(id);
+  setTimeout(() => app.quit(), wait);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -352,7 +358,7 @@ else {
     if (win.isMinimized()) win.restore();
     win.focus();
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', quit);
   app
     .whenReady()
     .then(startHookServer)

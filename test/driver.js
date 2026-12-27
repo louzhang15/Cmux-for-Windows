@@ -67,11 +67,12 @@ async function start(dataDir, env = process.env, focused = true) {
     log: () => log,
     type: (text) => cdp('Input.insertText', { text }),
     enter: () => run('cmux.write(active.focus, "\\r"), focusedView().term.input("", true)'),
-    screen: () => run(`(() => { const b = focusedView().term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + '\\n'; return s.trimEnd(); })()`),
+    screen: () => run(`(() => { const t = focusedView()?.term; if (!t) return ''; const b = t.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + '\\n'; return s.trimEnd(); })()`),
     shot: async (file) => fs.writeFileSync(file, Buffer.from((await cdp('Page.captureScreenshot')).result.data, 'base64')),
     close: async () => {
       cdp('Runtime.evaluate', { expression: 'window.close()' });
-      await Promise.race([exited, sleep(10000).then(() => { child.kill(); throw new Error('App did not close'); })]);
+      const code = await Promise.race([exited, sleep(10000).then(() => { child.kill(); throw new Error('App did not close'); })]);
+      if (code) throw new Error(`App ended with exit code ${code}`);
     },
   };
 }
