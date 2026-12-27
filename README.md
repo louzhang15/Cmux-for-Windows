@@ -16,6 +16,8 @@ npm start
 Choose **New workspace**, pick a project folder, then pick what to run in the pane.
 If an agent is not installed, the pane shows the install command and asks before it runs it.
 
+Each agent uses the account its own tool is signed in to. A Claude pane that finds Claude signed out starts Claude's browser sign-in first, and panes that start together share that one sign-in. Codex and Antigravity open their own sign-in screen.
+
 ## What it does
 
 - Each workspace is one project folder. The sidebar shows its git branch, agent status and latest message.

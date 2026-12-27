@@ -19,7 +19,16 @@ const { start, until, sleep } = require('./driver');
   // Stand-ins that print their arguments, so the test never starts a real agent.
   const fakes = path.join(data, 'fakes');
   fs.mkdirSync(fakes);
-  for (const name of ['claude', 'codex', 'agy']) fs.writeFileSync(path.join(fakes, `${name}.cmd`), '@echo ARGS %* END\r\n');
+  for (const name of ['codex', 'agy']) fs.writeFileSync(path.join(fakes, `${name}.cmd`), '@echo ARGS %* END\r\n');
+  // This stand-in Claude is signed out while the file "signed-out" exists.
+  const signedOut = path.join(fakes, 'signed-out');
+  fs.writeFileSync(path.join(fakes, 'claude.cmd'), [
+    '@if "%~1 %~2"=="auth status" if exist "%~dp0signed-out" exit /b 1',
+    // A sign-in takes two seconds, so a second pane starts while the first is still signing in.
+    '@if "%~1 %~2"=="auth login" (echo x>>"%~dp0sign-ins" & ping -n 3 127.0.0.1 >nul & del "%~dp0signed-out")',
+    '@echo ARGS %* END',
+    '',
+  ].join('\r\n'));
   const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path');
   // A separate home folder, because starting Codex or Gemini links skills into it.
   const home = path.join(data, 'home');
@@ -89,10 +98,10 @@ const { start, until, sleep } = require('./driver');
     await has('my project>');
     console.log('ok layout and session survive a restart');
 
-    const launch = async (digit) => {
+    const launch = async (digit, shown = /ARGS (.*) END/) => {
       await app.key('D', 10, 68);
       await app.key(String(digit), 0, 48 + digit);
-      const [, args] = await until(async () => (await app.screen()).replace(/\n/g, '').match(/ARGS (.*) END/), `agent ${digit}`);
+      const [, args] = await until(async () => (await app.screen()).replace(/\n/g, '').match(shown), `agent ${digit}`);
       const title = await app.run('focusedView().el.querySelector(".title").textContent');
       await app.key('W', 10, 87);
       return `${title}: ${args}`;
@@ -103,6 +112,16 @@ const { start, until, sleep } = require('./driver');
     for (const digit of [2, 3]) assert.doesNotMatch(await launch(digit), /danger|full access/);
     assert.equal(fs.existsSync(linked), true);
     console.log('ok starting Codex shares the skills saved in Claude');
+    fs.writeFileSync(signedOut, '');
+    for (let pane = 0; pane < 2; pane++) {
+      await app.key('D', 10, 68);
+      await app.key('1', 0, 49);
+    }
+    const started = `[...views.values()].filter((v) => v.term && /ARGS --settings/.test(Array.from({ length: v.term.buffer.active.length }, (_, i) => v.term.buffer.active.getLine(i).translateToString(true)).join(''))).length`;
+    await until(async () => (await app.run(started)) === 2, 'two Claude panes after one sign-in');
+    assert.equal(fs.readFileSync(path.join(fakes, 'sign-ins'), 'utf8').trim(), 'x');
+    for (let pane = 0; pane < 2; pane++) await app.key('W', 10, 87);
+    console.log('ok two signed-out Claude panes share one sign-in, then both run');
     await app.run('window.confirm = () => false; document.getElementById("full-access").click()');
     assert.equal(await app.run('fullAccess'), false);
     await app.run('window.confirm = () => true; document.getElementById("full-access").click()');

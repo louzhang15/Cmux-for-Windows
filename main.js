@@ -15,6 +15,9 @@ const AGENTS = {
     install: 'npm install -g @anthropic-ai/claude-code',
     args: (sessionId) => `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : ''}`,
     fullAccess: '--dangerously-skip-permissions',
+    // Codex and Antigravity open their own sign-in screen. Claude only prints "Not logged in" in small type.
+    signedIn: 'auth status',
+    signIn: 'auth login',
   },
   codex: {
     label: 'Codex CLI',
@@ -95,14 +98,20 @@ function startHookServer() {
 function agentScript(name, sessionId, fullAccess) {
   const a = AGENTS[name];
   const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
+  const signIn = `& $c ${a.signedIn} *> $null`;
   const refreshPath = `$env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')`;
   return [
     find,
     `if (!$c) { ${refreshPath}; ${find} }`,
     `if (!$c) { Write-Host '${a.label} is not installed.'; if ((Read-Host 'Run "${a.install}" now? (y/n)') -eq 'y') { ${a.install}; ${refreshPath}; ${find} } }`,
+    // Panes that start together share one sign-in: the first runs it, the others wait and then check again.
+    a.signIn &&
+      `if ($c) { ${signIn}; if ($LASTEXITCODE) { $m = New-Object Threading.Mutex($false, 'cmux-win-sign-in'); try { while (!$m.WaitOne(500)) {} } catch {}; try { ${signIn}; if ($LASTEXITCODE) { & $c ${a.signIn} } } finally { $m.ReleaseMutex() } } }`,
     `if ($c) { & $c ${a.args(sessionId)} ${fullAccess ? a.fullAccess : ''} }`,
     `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
-  ].join('; ');
+  ]
+    .filter(Boolean)
+    .join('; ');
 }
 
 function spawnPane({ id, agent, sessionId, fullAccess, cwd, cols, rows }) {
