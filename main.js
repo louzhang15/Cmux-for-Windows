@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
 const { shareSkills } = require('./skills');
-const { claudeProjects } = require('./projects');
+const { knownProjects } = require('./projects');
 
 const AGENTS = {
   claude: {
@@ -26,8 +26,8 @@ const AGENTS = {
     commands: ['codex'],
     install: 'npm install -g @openai/codex',
     // Codex only notifies unfocused terminals by default. This app decides that itself.
-    args: () =>
-      '-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always',
+    args: (_id, resume) =>
+      `${resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always`,
     fullAccess: '--dangerously-bypass-approvals-and-sandbox',
   },
   gemini: {
@@ -35,7 +35,9 @@ const AGENTS = {
     // Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026.
     commands: ['agy', 'gemini'],
     install: 'winget install --exact --id Google.AntigravityCLI',
-    args: () => '',
+    // Antigravity has no flag for its session list, so the pane starts on its /resume command.
+    // shortcut: not run for real, because agy's first-run consent screen is the user's to pass. Check it once they have.
+    args: (_id, resume) => (resume ? "-i '/resume'" : ''),
     fullAccess: "$(if ($c.Name -like 'gemini*') { '--approval-mode=yolo' } else { '--dangerously-skip-permissions' })",
   },
 };
@@ -195,7 +197,7 @@ ipcMain.handle('pick-folder', async () => {
 });
 ipcMain.handle('projects', () => {
   try {
-    return claudeProjects({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA });
+    return knownProjects({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA, appData: process.env.APPDATA });
   } catch {
     return []; // Claude's record cannot be read. "New workspace" then opens the folder dialog.
   }

@@ -1,6 +1,7 @@
-// The folders Claude Code has worked in, from any terminal: the desktop app, an editor or a shell.
+// The folders the agents have worked in, from any terminal: their desktop apps, an editor or a shell.
 const fs = require('fs');
 const path = require('path');
+const { fileURLToPath } = require('url');
 const { inside, isFolder, list, readJson } = require('./skills');
 
 // Claude keeps a folder's sessions under the folder's path, with every other character turned into "-".
@@ -16,8 +17,8 @@ function start(file) {
   }
 }
 
-// Newest session first. Folders without a stored session come last.
-function claudeProjects({ home, localAppData }) {
+// Newest Claude session first. Folders without a stored Claude session come last.
+function knownProjects({ home, localAppData, appData }) {
   const stored = path.join(home, '.claude', 'projects');
   const sessions = (dir) =>
     list(dir)
@@ -47,11 +48,27 @@ function claudeProjects({ home, localAppData }) {
       }
     }
   }
-  // The folder Claude was started in often holds the repositories themselves, one level down.
+  // One unreadable record must not hide the other tools' folders.
+  const each = (source) => {
+    try {
+      source();
+    } catch {}
+  };
+  // Codex names every folder it was trusted in as a [projects.'<folder>'] table.
+  each(() => {
+    const config = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
+    for (const [, plain, quoted] of config.matchAll(/^\[projects\.(?:'([^'\n]*)'|("(?:[^"\\\n]|\\.)*"))\]/gm)) add(plain ?? JSON.parse(quoted));
+  });
+  // The Antigravity app keeps the folders it has opened as file: addresses.
+  each(() => {
+    const storage = readJson(path.join(appData, 'Antigravity', 'User', 'globalStorage', 'storage.json'));
+    for (const address of Object.keys(storage.profileAssociations.workspaces)) if (address.startsWith('file:')) add(fileURLToPath(address));
+  });
+  // The folder an agent was started in often holds the repositories themselves, one level down.
   for (const dir of [...found.keys()]) {
     for (const child of list(dir)) if (fs.existsSync(path.join(child, '.git'))) add(child);
   }
   return [...found].sort((a, b) => b[1] - a[1]).map(([cwd]) => cwd);
 }
 
-module.exports = { claudeProjects };
+module.exports = { knownProjects };

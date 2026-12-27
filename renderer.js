@@ -1,3 +1,4 @@
+const AGENTS = ['claude', 'codex', 'gemini'];
 const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser' };
 const STATES = { working: 'Working', needs: 'Needs you', done: 'Finished' };
 const stage = document.getElementById('stage');
@@ -15,7 +16,7 @@ const el = (tag, props = {}, ...children) => {
 };
 const focusedView = () => active && views.get(active.focus);
 const newPane = () => ({ id: crypto.randomUUID(), kind: 'choose' });
-const isAgent = (v) => v.running && ['claude', 'codex', 'gemini'].includes(v.pane.kind);
+const isAgent = (v) => v.running && AGENTS.includes(v.pane.kind);
 const busyCount = () => [...views.values()].filter((v) => isAgent(v) && v.state === 'working').length;
 window.busyCount = busyCount; // main.js asks before it closes the window
 
@@ -45,7 +46,7 @@ function openWorkspace(cwd) {
   showWorkspace(ws);
 }
 
-// Lists the folders Claude has worked in. The folder dialog is the last choice.
+// Lists the folders the agents have worked in. The folder dialog is the last choice.
 async function addWorkspace() {
   const box = document.getElementById('projects');
   if (box.open) return box.close();
@@ -293,12 +294,13 @@ function destroyView(v) {
 }
 
 function chooser(v) {
-  // "resume" starts Claude on its own list of this folder's sessions, from any terminal.
-  const labels = { ...LABELS, resume: 'Claude: earlier session' };
+  // An "earlier session" choice starts the agent on its own list of past sessions, from any terminal.
+  const labels = { ...LABELS, ...Object.fromEntries(AGENTS.map((a) => [`${a}:resume`, `${LABELS[a]}: earlier session`])) };
   const kinds = Object.keys(labels);
-  const start = (kind) => {
-    if (kind === 'resume') v.pane.resume = true;
-    v.pane.kind = kind === 'resume' ? 'claude' : kind;
+  const start = (choice) => {
+    const [kind, resume] = choice.split(':');
+    if (resume) v.pane.resume = true;
+    v.pane.kind = kind;
     destroyView(v);
     const next = createView(v.ws, v.pane);
     layout();

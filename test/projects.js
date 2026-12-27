@@ -3,12 +3,13 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { claudeProjects } = require('../projects');
+const { pathToFileURL } = require('url');
+const { knownProjects } = require('../projects');
 
-test('the folders Claude has worked in are listed, newest session first', (t) => {
+test('the folders the agents have worked in are listed, newest Claude session first', (t) => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-projects-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const where = { home: path.join(root, 'home'), localAppData: path.join(root, 'local') };
+  const where = { home: path.join(root, 'home'), localAppData: path.join(root, 'local'), appData: path.join(root, 'roaming') };
   const folder = (...parts) => {
     const dir = path.join(root, ...parts);
     fs.mkdirSync(dir, { recursive: true });
@@ -34,5 +35,20 @@ test('the folders Claude has worked in are listed, newest session first', (t) =>
   const repo = path.dirname(folder('work', 'older', 'repo', '.git'));
   folder('work', 'older', 'notes');
 
-  assert.deepEqual(claudeProjects(where), [moved, unlisted, newer, older, never, repo]);
+  const [trusted, quoted, opened] = ['trusted by codex', 'quoted', 'opened in antigravity'].map((name) => folder('work', name));
+  fs.writeFileSync(path.join(folder('home', '.codex'), 'config.toml'), [
+    'model_reasoning_effort = "medium"',
+    `[projects.'${trusted.toLowerCase()}']`,
+    'trust_level = "trusted"',
+    `[projects.${JSON.stringify(quoted)}]`,
+    `[projects.'${path.join(root, 'deleted')}']`,
+    `[projects.'${older}']`,
+  ].join('\n'));
+  const storage = { profileAssociations: { workspaces: { [pathToFileURL(opened).href]: 'x', 'vscode-remote://host/folder': 'x' } } };
+  fs.writeFileSync(path.join(folder('roaming', 'Antigravity', 'User', 'globalStorage'), 'storage.json'), JSON.stringify(storage));
+
+  assert.deepEqual(knownProjects(where), [moved, unlisted, newer, older, never, trusted, quoted, opened, repo]);
+  // A broken record of one tool leaves the other tools' folders.
+  fs.writeFileSync(path.join(where.appData, 'Antigravity', 'User', 'globalStorage', 'storage.json'), '{');
+  assert.deepEqual(knownProjects(where), [moved, unlisted, newer, older, never, trusted, quoted, repo]);
 });
