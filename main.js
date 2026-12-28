@@ -10,6 +10,7 @@ const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
 const speech = require('./speech');
 const { createProject, knownProjects, projectDates } = require('./projects');
+const progress = require('./progress');
 const models = require('./models');
 const { agentModels, defaultModel } = require('./agentModels');
 const { usage } = require('./usage');
@@ -35,8 +36,8 @@ const AGENTS = {
     install: 'npm install -g @openai/codex',
     // Codex only notifies unfocused terminals by default. This app decides that itself.
     // "resume --last" goes on with the folder's newest session, for a pane that restarts with another model.
-    args: ({ resume, cont, model }) =>
-      `${cont ? 'resume --last ' : resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always${withModel('-m', model)}`,
+    args: ({ sessionId, resume, cont, model }) =>
+      `${sessionId ? `resume ${sessionId} ` : cont ? 'resume --last ' : resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always${withModel('-m', model)}`,
     fullAccess: '--dangerously-bypass-approvals-and-sandbox',
   },
   gemini: {
@@ -47,7 +48,9 @@ const AGENTS = {
     // Antigravity has no flag for its session list, so the pane starts on its /resume command.
     // shortcut: not run for real, because agy's first-run consent screen is the user's to pass. Check it once they have.
     // shortcut: -c and --model are agy's flags, the retired `gemini` command gets them too.
-    args: ({ resume, cont, model }) => [cont && '-c', resume && "-i '/resume'", withModel('--model', model).trim()].filter(Boolean).join(' '),
+    // A session picked in the progress tree is opened by its id.
+    args: ({ sessionId, resume, cont, model }) =>
+      [sessionId ? `--conversation ${sessionId}` : cont ? '-c' : resume && "-i '/resume'", withModel('--model', model).trim()].filter(Boolean).join(' '),
     fullAccess: "$(if ($c.Name -like 'gemini*') { '--approval-mode=yolo' } else { '--dangerously-skip-permissions' })",
   },
 };
@@ -219,6 +222,10 @@ ipcMain.handle('projects', () => {
     return []; // Claude's record cannot be read. "New workspace" then opens the folder dialog.
   }
 });
+// Every agent session on this computer with its steps, for the progress tree. Read from the first time the tree is shown,
+// and sent again when an agent writes to its record.
+ipcMain.handle('progress', () =>
+  progress.watch({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA }, (sessions) => send('progress', sessions)));
 ipcMain.handle('branch', (_e, cwd) =>
   new Promise((resolve) => {
     execFile('git', ['-C', cwd, 'branch', '--show-current'], { windowsHide: true }, (err, out) =>

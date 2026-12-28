@@ -36,12 +36,12 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
 #new-workspace { flex: 1; min-width: 0; padding: 11px 12px; overflow: hidden; font-size: 16px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; background: var(--raised); }
 #new-workspace:hover:enabled { border-color: var(--blue); }
 .pair, .top { display: flex; gap: 6px; }
-#hide-sidebar { flex: none; width: 34px; padding: 0; justify-content: center; color: var(--dim); }
+#hide-sidebar, #hide-tree { flex: none; width: 34px; padding: 0; justify-content: center; color: var(--dim); }
 /* Folded away: a narrow strip that keeps the buttons as icons. */
 body.narrow #sidebar { width: 46px; padding: 10px 5px; }
 body.narrow :is(#new-workspace, #workspaces, #recent, #recent-label, #full-access) { display: none; }
 body.narrow #sidebar::after { content: ''; flex: 1; order: 1; }
-body.narrow :is(#overview, #next-unread, #usage-button, .pair) { order: 2; }
+body.narrow :is(#tree-button, #overview, #next-unread, #usage-button, .pair) { order: 2; }
 body.narrow #usage-button > svg { display: none; }
 body.narrow .rings { flex-direction: column; margin: 0; }
 body.narrow .pair { flex-direction: column; }
@@ -54,7 +54,7 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .ring[data-agent="gemini"] { color: var(--gemini); }
 .ring .track { opacity: 0.25; }
 .ring .used { stroke-linecap: butt; }
-#overview[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
+#overview[aria-pressed="true"], #tree-button[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
 #full-access { color: var(--dim); }
 #full-access[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); background: rgba(227, 180, 92, 0.1); }
 #workspaces { flex: 0 1 auto; min-height: 44px; margin: 6px 0 0; padding: 0; list-style: none; overflow-y: auto; }
@@ -67,9 +67,9 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 #workspaces li { position: relative; margin-bottom: 3px; }
 .ws { position: relative; width: 100%; padding: 8px 30px 8px 40px; text-align: left; border-radius: 9px; }
 .ws::before { content: ''; position: absolute; left: 24px; top: 15px; width: 8px; height: 8px; border: 1.5px solid #66717f; border-radius: 50%; }
-.ws[data-state="working"]::before { background: var(--green); border-color: var(--green); }
-.ws[data-state="needs"]::before { background: var(--amber); border-color: var(--amber); }
-.ws[data-state="done"]::before { background: var(--blue); border-color: var(--blue); }
+.ws[data-state="working"]::before, .dot[data-state="working"] { background: var(--green); border-color: var(--green); }
+.ws[data-state="needs"]::before, .dot[data-state="needs"] { background: var(--amber); border-color: var(--amber); }
+.ws[data-state="done"]::before, .dot[data-state="done"] { background: var(--blue); border-color: var(--blue); }
 .ws[aria-current="true"] { background: var(--raised); }
 .ws.unread { box-shadow: inset 3px 0 0 var(--blue); }
 .ws span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -86,6 +86,46 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .threads small { grid-column: 1 / -1; padding-left: 17px; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
 .ws-close { position: absolute; top: 7px; right: 5px; width: 22px; height: 22px; padding: 0; color: var(--dim); opacity: 0; }
 #workspaces li:hover .ws-close, .ws-close:focus-visible { opacity: 1; }
+
+/* ---- progress of every project ---- */
+#tree { width: clamp(200px, 26vw, 300px); flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--plate); border-right: 1px solid var(--rule); }
+#tree h2 { flex: 1; align-self: center; margin: 0 0 0 4px; font-size: 16px; font-weight: 600; }
+.filters { display: flex; gap: 6px; }
+.filters button { flex: 1; padding: 5px 0; color: var(--dim); font-size: 12px; border-color: var(--rule); }
+.filters button[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
+#tree ul { margin: 0; padding: 0; list-style: none; }
+#tree-list { flex: 1; min-height: 0; overflow-y: auto; }
+#tree .none { padding: 6px 10px; color: var(--dim); font-size: 12px; }
+#tree .row { display: grid; align-items: center; column-gap: 8px; width: 100%; text-align: left; border-radius: 8px; }
+#tree .row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tree .row svg, .fold svg { width: 13px; height: 13px; color: var(--dim); }
+#tree [aria-expanded="true"] > svg { transform: rotate(90deg); }
+/* A project: arrow, state dot, name, how many sessions need the user, steps done. The bar runs under the name. */
+#tree-list > li > .row { grid-template-columns: 13px 8px 1fr auto auto; padding: 7px 8px 7px 4px; }
+#tree-list > li > .row b { font-size: 14px; font-weight: 600; }
+.dot { width: 8px; height: 8px; border: 1.5px solid #66717f; border-radius: 50%; }
+.needs { color: var(--amber); font-size: 12px; white-space: nowrap; }
+.count, #tree .row small { color: var(--dim); font-size: 12px; text-align: right; white-space: nowrap; }
+#tree progress { grid-column: 3 / -1; width: 100%; height: 4px; margin: 4px 0 1px; appearance: none; }
+#tree progress::-webkit-progress-bar { background: color-mix(in srgb, var(--blue) 25%, var(--plate)); border-radius: 2px; }
+#tree progress::-webkit-progress-value { background: var(--blue); border-radius: 2px; }
+/* A session: title and age, then state and steps done, then the bar. The arrow at its left unfolds the steps. */
+#tree-list ul { margin: 0 0 6px 10px; padding-left: 4px; border-left: 1px solid var(--rule); }
+.session { position: relative; }
+.session > .row { grid-template-columns: 1fr auto; padding: 5px 8px 5px 22px; font-size: 12px; }
+.session > .row b { font-size: 13px; font-weight: 400; }
+#tree .session progress { grid-column: 1 / -1; }
+.session[data-state="needs"] > .row { box-shadow: inset 3px 0 0 var(--amber); }
+.fold { position: absolute; z-index: 1; top: 4px; left: 1px; display: grid; place-content: center; width: 20px; height: 22px; padding: 0; }
+#tree-list .steps { margin: 0 0 4px 22px; padding: 0; border: 0; }
+.steps li { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 1px 6px 1px 0; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.steps li::before { content: ""; flex: none; width: 7px; height: 7px; border: 1.5px solid #66717f; border-radius: 50%; }
+.steps li[data-state="doing"] { color: var(--text); }
+.steps li[data-state="doing"]::before { background: var(--green); border-color: var(--green); }
+/* A done step wears a check mark, drawn from two sides of a turned box. */
+.steps li[data-state="done"]::before { width: 4px; height: 8px; margin: 0 2px 0 1px; border: solid var(--green); border-width: 0 1.7px 1.7px 0; border-radius: 0; transform: rotate(45deg); }
+/* Words for a screen reader where the eye gets an icon. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---- panes ---- */
 #stage { position: relative; flex: 1; min-width: 0; margin: 3px; }

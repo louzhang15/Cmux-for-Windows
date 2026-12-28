@@ -1,6 +1,7 @@
 // End to end check of the real window with a real PowerShell.
 const assert = require('node:assert');
 const { execFileSync } = require('child_process');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -43,6 +44,8 @@ const { ANSWERS } = require('./answers');
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [project]: {} } }));
   fs.mkdirSync(saved, { recursive: true });
   fs.mkdirSync(path.join(home, '.codex'));
+  // The folders the agents write their records to, as on a computer where they have run. The progress tree watches them.
+  for (const records of ['.claude/projects', '.gemini/antigravity']) fs.mkdirSync(path.join(home, records), { recursive: true });
   fs.writeFileSync(path.join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list', priority: 1 }] }));
   fs.writeFileSync(path.join(saved, 'SKILL.md'), '---\nname: saved-skill\ndescription: Saves things.\n---\n');
   // CMUX_SPEECH makes the recognizer a stand-in that reports how much sound it was given.
@@ -424,6 +427,143 @@ const { ANSWERS } = require('./answers');
     await app.key('4', 0, 52);
     await has('arm 4>');
     console.log('ok a new project gets its folder and opens, and a taken name is refused');
+
+    // The progress tree is hidden until it is asked for, and hiding it gives the window back as it was.
+    const tree = 'document.getElementById("tree")';
+    const wide = await app.run('stage.offsetWidth');
+    assert.equal(await app.run(`${tree}.hidden`), true);
+    await app.run('document.getElementById("tree-button").click()');
+    assert.equal(await app.run(`${tree}.hidden + " " + document.getElementById("tree-button").getAttribute("aria-pressed") + " " + (stage.offsetWidth < ${wide})`), 'false true true');
+    await app.key('P', 10, 80);
+    assert.equal(await app.run(`${tree}.hidden + " " + stage.offsetWidth + " " + localStorage.getItem("tree")`), `true ${wide} hidden`);
+    await app.key('P', 10, 80);
+    await app.key('B', 10, 66);
+    assert.equal(await app.run('(() => { const b = document.getElementById("tree-button"); return (b.offsetWidth > 20) + " " + getComputedStyle(b).fontSize; })()'), 'true 0px', 'the folded sidebar keeps the button as an icon');
+    await app.key('B', 10, 66);
+    await until(() => app.run(`!${tree}.hidden && progress !== null`), 'the first reading of the sessions');
+
+    // Made-up sessions of three open projects. The terminal of "arm 4" stands in for a Codex pane that waits for an answer.
+    const [armPane, armCwd, oneCwd] = await app.run('[active.focus, active.cwd, workspaces.find((w) => w.name === "my project").cwd]');
+    const [holes, old, quiet, stale, fresh] = 'abcde'.split('').map((c) => `${c.repeat(8)}-1111-4222-8333-444444444444`);
+    const made = (now = Date.now()) => [
+      { agent: 'claude', id: holes, cwd: oneCwd, title: 'Add the mounting holes', started: now - 600000, time: now - 60000, state: 'working',
+        steps: [{ text: 'Measure the plate', state: 'done' }, { text: 'Drill four holes', state: 'doing' }, { text: 'Check the fit', state: 'todo' }] },
+      { agent: 'gemini', id: old, cwd: oneCwd.toUpperCase(), title: 'Old plan', started: now - 4 * 86400000, time: now - 3 * 86400000, state: 'done', steps: [{ text: 'Draw it', state: 'done' }, { text: 'Print it', state: 'done' }] },
+      { agent: 'codex', id: quiet, cwd: armCwd, title: '', started: now, time: now + 5000, state: '', steps: [] },
+      { agent: 'claude', id: stale, cwd: oneCwd, title: 'Stopped halfway', started: now - 900000, time: now - 600000, state: 'working', steps: [] },
+    ];
+    await app.run(`views.get("${armPane}").pane.kind = "codex"; setStatus(views.get("${armPane}"), { state: "needs", message: "Approval requested" }); showProgress(${JSON.stringify(made())})`);
+    const projectRows = () => app.run('[...document.querySelectorAll("#tree-list > li > .row")].map((r) => r.textContent + " " + r.getAttribute("aria-expanded"))');
+    const sessionRows = (n) => app.run(`[...document.querySelectorAll("#tree-list > li:nth-child(${n}) .session > .row")].map((r) => [...r.children].map((c) => c.textContent).join("|"))`);
+    // The project with the newest session first. A project's count is the sum of its sessions, also of the one whose record spells the folder in capitals.
+    assert.deepEqual(await projectRows(), ['arm 4, Needs you, 1 needs you true', 'my project, Working, 3 of 5 true', `${path.basename(data)} false`]);
+    assert.equal(await app.run('(() => { const p = document.querySelector("#tree-list > li:nth-child(2) > .row progress"); return p.value + " of " + p.max; })()'), '3 of 5');
+    // A session whose pane waits says so. One without steps shows its state only. A record that says "working" for 10 minutes says nothing.
+    assert.deepEqual(await sessionRows(1), ['Codex session|now|Needs you']);
+    assert.equal(await app.run('(() => { const s = document.querySelector("#tree-list > li .session"); return s.dataset.state + " " + s.querySelectorAll(".fold, progress, .steps").length; })()'), 'needs 0');
+    assert.deepEqual(await sessionRows(2), ['Add the mounting holes|1 min ago|Working|1 of 3|', 'Stopped halfway|10 min ago|', 'Old plan|3 days ago|Finished|2 of 2|']);
+    const steps = () => app.run('[...document.querySelectorAll(".steps li")].map((li) => li.dataset.state + " " + li.textContent)');
+    assert.deepEqual(await steps(), ['done Done: Measure the plate', 'doing In progress: Drill four holes', 'todo Not started: Check the fit']);
+    // The steps of a finished session unfold at its arrow, and the keyboard stays on the arrow of the list that was made anew.
+    await app.run(`(() => { const b = document.querySelector('[data-key="f:gemini:${old}"]'); b.focus(); b.click(); })()`);
+    assert.equal(await app.run('document.activeElement.dataset.key + " " + document.activeElement.getAttribute("aria-expanded")'), `f:gemini:${old} true`);
+    assert.deepEqual((await steps()).slice(3), ['done Done: Draw it', 'done Done: Print it']);
+    if (process.env.CMUX_SHOT_TREE) await app.shot(process.env.CMUX_SHOT_TREE);
+    console.log('ok the progress tree lists projects, their sessions and the steps of each, with what is done');
+
+    // Each filter leaves the sessions in one state, and a second click shows all of them again.
+    const filter = async (name) => {
+      await app.run(`document.querySelector('.filters [data-filter="${name}"]').click()`);
+      return [await projectRows(), await app.run('[...document.querySelectorAll(".session b")].map((b) => b.textContent).join()'), await app.run('[...document.querySelectorAll(".filters button")].map((b) => b.getAttribute("aria-pressed")).join()')];
+    };
+    assert.deepEqual(await filter('working'), [['my project, Working, 1 of 3 true'], 'Add the mounting holes', 'true,false,false']);
+    assert.deepEqual(await filter('needs'), [['arm 4, Needs you, 1 needs you true'], 'Codex session', 'false,true,false']);
+    assert.deepEqual(await filter('done'), [['my project, Finished, 2 of 2 true'], 'Old plan', 'false,false,true']);
+    assert.equal((await filter('done'))[0].length, 3);
+    // The tree follows a pane while its agent runs.
+    await app.run(`setStatus(views.get("${armPane}"), { state: "working" })`);
+    assert.deepEqual(await sessionRows(1), ['Codex session|now|Working']);
+    assert.deepEqual(await filter('needs'), [[], '', 'false,true,false']);
+    assert.equal(await app.run('document.querySelector("#tree-list").textContent'), 'No session needs you.');
+    await filter('needs');
+    console.log('ok the progress tree filters by state and follows a running pane');
+
+    // A click on a session goes to the terminal that runs it.
+    await app.run('showWorkspace(workspaces[0])');
+    await app.run(`document.querySelector('[data-key="s:codex:${quiet}"]').click()`);
+    assert.equal(await app.run('active.name + " " + (active.focus === focusedView().pane.id) + " " + focusedView().pane.kind'), 'arm 4 true codex');
+    // A session that no pane runs opens in its project, on the start screen that was there, and the agent is started on that session.
+    const resumed = async (id) => (await until(async () => (await app.screen()).replace(/\n/g, '').match(/ARGS (.*) END/), 'the agent started on the session'))[1].includes(`--resume ${id}`);
+    // From then on the session belongs to that pane. The stand-in Claude ends at once, so this is read in the same breath as the click.
+    const row = `document.querySelector('[data-key="s:claude:${holes}"]')`;
+    assert.equal(await app.run(`${row}.title.split("\\n")[1] + ", " + (${row}.click(), ${row}.title.split("\\n")[1])`), 'Open it in a Claude pane, Go to its terminal');
+    assert.equal(await app.run('active.name + " " + workspaces.length + " " + Lib.leaves(active.tree).map((p) => p.kind + " " + p.sessionId).join()'), `my project 3 claude ${holes}`);
+    assert.equal(await resumed(holes), true);
+    // A second pane on one session would be a second agent that writes to it. So a pane whose agent has ended starts it again,
+    // and so does a pane that has no terminal yet, as in a project that was not on screen since the app started.
+    const sameTerminal = async () => {
+      await app.run(`${row}.click()`);
+      assert.equal(await app.run('Lib.leaves(active.tree).map((p) => p.kind + " " + p.sessionId).join() + " " + views.has(active.focus)'), `claude ${holes} true`);
+      assert.equal(await resumed(holes), true);
+    };
+    await until(() => app.run(`${row}.title.includes("Open it")`), 'the stand-in agent ended');
+    await sameTerminal();
+    await until(() => app.run(`${row}.title.includes("Open it")`), 'the stand-in agent ended again');
+    await app.run('destroyView(views.get(active.focus))');
+    await sameTerminal();
+    // A session of a folder that is not open opens that folder as a project.
+    await app.run(`showProgress(${JSON.stringify([...made(), { agent: 'claude', id: fresh, cwd: home, title: 'In another folder', started: 0, time: Date.now(), state: 'done', steps: [] }])})`);
+    await app.run(`[...document.querySelectorAll("#tree-list > li > .row")].find((r) => r.dataset.key === ${JSON.stringify(`p:${home.toLowerCase()}`)}).click()`); // a finished project is folded
+    await app.run(`document.querySelector('[data-key="s:claude:${fresh}"]').click()`);
+    assert.equal(await app.run('active.cwd + "|" + workspaces.length + "|" + focusedView().pane.kind + " " + focusedView().pane.sessionId'), `${home}|4|claude ${fresh}`);
+    assert.equal(await resumed(fresh), true);
+    await app.run('closeWorkspace(active)');
+    await app.run(`setStatus(views.get("${armPane}"), { state: null, message: "" }); views.get("${armPane}").pane.kind = "shell"`);
+    await app.run('document.getElementById("hide-tree").click()');
+    assert.equal(await app.run(`${tree}.hidden + " " + document.getElementById("tree-button").getAttribute("aria-pressed") + " " + localStorage.getItem("tree")`), 'true false hidden');
+    console.log('ok a click on a session goes to its terminal, or opens the session in a pane of its project');
+
+    // The whole way, with two agents at work in two projects at once: each writes its own record, the main process reads it, and the tree follows.
+    const write = (file, ...lines) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, lines.map((line) => JSON.stringify(line) + '\n').join(''));
+    };
+    const [mount, bracket] = ['f', '9'].map((c) => `${c.repeat(8)}-1111-4222-8333-444444444444`);
+    const claudeRecord = path.join(home, '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'), `${mount}.jsonl`);
+    const plan = (input) => ({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'mcp__ccd_turn__update_plan', input }] } });
+    write(claudeRecord, { type: 'user', cwd: project, message: { content: 'Mount the camera' } }, { type: 'ai-title', aiTitle: 'Mount the camera' },
+      plan({ items: [{ content: 'Measure', status: 'in_progress' }, { content: 'Drill', status: 'pending' }, { content: 'Fit', status: 'pending' }] }));
+    const { DatabaseSync } = require('node:sqlite');
+    const summaries = new DatabaseSync(path.join(home, '.gemini', 'antigravity', 'conversation_summaries.db'));
+    summaries.exec('CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT, last_modified_time datetime, workspace_uris TEXT, status TEXT, nesting_depth INTEGER, app_data_dir TEXT)');
+    summaries.prepare("INSERT INTO conversation_summaries VALUES (?, 'Model the bracket', '', ?, ?, '', 0, 'antigravity')").run(bracket, new Date().toISOString(), JSON.stringify([pathToFileURL(data).href]));
+    summaries.close();
+    const transcript = path.join(home, '.gemini', 'antigravity', 'brain', bracket, '.system_generated', 'logs', 'transcript.jsonl');
+    const stepsOf = (...status) => ({ type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'update_steps', args: { steps: JSON.stringify(status.map((s, i) => ({ title: `Step ${i + 1}`, status: s }))) } }] });
+    write(transcript, { type: 'USER_INPUT', status: 'DONE' }, stepsOf('in_progress', 'pending'));
+    await app.run('document.getElementById("tree-button").click()');
+    const rowOf = (key) => app.run(`[...document.querySelectorAll('#tree [data-key]')].find((row) => row.dataset.key === ${JSON.stringify(key)})?.textContent || ''`);
+    const shows = (key, ...words) => until(async () => { const text = await rowOf(key); return words.every((word) => text.includes(word)); }, `${key} shows ${words.join(', ')}`);
+    await shows(`s:claude:${mount}`, 'Mount the camera', 'Working', '0 of 3');
+    await shows(`s:gemini:${bracket}`, 'Model the bracket', 'Working', '0 of 2');
+    // Both agents write in the same moment, each in its own project. Both sessions and both projects move.
+    write(claudeRecord, plan({ advance: true }));
+    write(transcript, stepsOf('done', 'in_progress'));
+    await shows(`s:claude:${mount}`, 'Working', '1 of 3');
+    await shows(`s:gemini:${bracket}`, 'Working', '1 of 2');
+    await shows(`p:${project.toLowerCase()}`, '1 of 3');
+    await shows(`p:${data.toLowerCase()}`, '1 of 2');
+    assert.deepEqual(await app.run(`[...document.querySelector('[data-key="s:claude:${mount}"]').parentNode.querySelectorAll(".steps li")].map((li) => li.dataset.state + " " + li.textContent)`),
+      ['done Done: Measure', 'doing In progress: Drill', 'todo Not started: Fit']);
+    // One finishes its turn while the other asks a question.
+    write(claudeRecord, { type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Two holes are left.' }] } });
+    write(transcript, { type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'ask_question', args: {} }] });
+    await shows(`s:claude:${mount}`, 'Finished', '1 of 3');
+    await shows(`s:gemini:${bracket}`, 'Needs you');
+    await shows(`p:${data.toLowerCase()}`, '1 needs you');
+    if (process.env.CMUX_SHOT_TREE) await app.shot(process.env.CMUX_SHOT_TREE.replace(/\.png$/, '-live.png'));
+    await app.run('document.getElementById("hide-tree").click()');
+    console.log('ok the tree follows the records of two agents that work in two projects at once');
     assert.deepEqual(app.errors, []);
     await app.close();
 

@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('cmux', {
   createProject: invoke('create-project'),
   projects: invoke('projects'),
   projectDates: invoke('project-dates'),
+  progress: invoke('progress'),
+  onProgress: on('progress'),
   skills: invoke('skills'),
   voice: invoke('voice'),
   speech: invoke('speech'),

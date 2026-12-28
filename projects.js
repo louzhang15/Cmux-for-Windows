@@ -1,6 +1,7 @@
 // The folders the agents have worked in, from any terminal: their desktop apps, an editor or a shell.
 const { execFile } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { fileURLToPath } = require('url');
 const { inside, isFolder, list, readJson } = require('./skills');
@@ -18,15 +19,42 @@ function start(file) {
   }
 }
 
-// The rows of a query on another program's SQLite file, which is opened for reading only.
+// The rows of a query on another program's SQLite file. The query runs on a copy in the temporary folder,
+// because SQLite writes a "-shm" file beside a database even when it only reads it.
 function rows(file, sql) {
   const { DatabaseSync } = require('node:sqlite');
-  const db = new DatabaseSync(file, { readOnly: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmux-win-read-'));
   try {
-    return db.prepare(sql).all();
+    const copy = path.join(dir, 'copy.sqlite');
+    fs.copyFileSync(file, copy);
+    // What the program has written but not yet moved into the database itself.
+    // shortcut: a program that writes between the two copies makes this one reading fail or miss its newest rows, and the caller's next reading is whole again.
+    if (fs.existsSync(`${file}-wal`)) fs.copyFileSync(`${file}-wal`, `${copy}-wal`);
+    const db = new DatabaseSync(copy);
+    try {
+      return db.prepare(sql).all();
+    } finally {
+      db.close();
+    }
   } finally {
-    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// The project folder that one of Claude's session folders belongs to. A session file names it in "cwd".
+function claudeFolder(dir, files) {
+  // A session that moved into the folder later starts with another "cwd", so older files get a turn too.
+  for (const file of files) {
+    const cwds = [...start(file).matchAll(/"cwd":("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1]));
+    const cwd = cwds.find((c) => sessionFolder(c) === path.basename(dir));
+    if (cwd) return cwd;
+  }
+}
+
+// Codex's app and its command line both record their sessions and projects in state_<version>.sqlite. The newest one counts.
+function codexState(codex) {
+  const version = (file) => Number(/^state_(\d+)\.sqlite$/.exec(path.basename(file))?.[1]);
+  return list(codex).filter(version).sort((a, b) => version(a) - version(b)).pop();
 }
 
 // Newest session of any agent first. Folders without a recorded session come last.
@@ -54,15 +82,8 @@ function projectTimes({ home, localAppData, appData }) {
   // .claude.json misses some folders that have sessions. A session file names its folder in "cwd".
   for (const dir of list(stored)) {
     const files = sessions(dir);
-    // A session that moved into the folder later starts with another "cwd", so older files get a turn too.
-    for (const { file } of files) {
-      const cwds = [...start(file).matchAll(/"cwd":("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1]));
-      const cwd = cwds.find((c) => sessionFolder(c) === path.basename(dir));
-      if (cwd) {
-        add(cwd, files[0].time);
-        break;
-      }
-    }
+    const cwd = claudeFolder(dir, files.map(({ file }) => file));
+    if (cwd) add(cwd, files[0].time);
   }
   // One unreadable record must not hide the other tools' folders.
   const each = (source) => {
@@ -75,9 +96,7 @@ function projectTimes({ home, localAppData, appData }) {
     const config = fs.readFileSync(path.join(codex, 'config.toml'), 'utf8');
     for (const [, plain, quoted] of config.matchAll(/^\[projects\.(?:'([^'\n]*)'|("(?:[^"\\\n]|\\.)*"))\]/gm)) add(plain ?? JSON.parse(quoted));
   });
-  // Its app and its command line both record their sessions and projects in state_<version>.sqlite.
-  const version = (file) => Number(/^state_(\d+)\.sqlite$/.exec(path.basename(file))?.[1]);
-  const state = list(codex).filter(version).sort((a, b) => version(a) - version(b)).pop();
+  const state = codexState(codex);
   for (const sql of [
     'SELECT cwd AS folder, max(updated_at) * 1000 AS time FROM threads GROUP BY cwd',
     'SELECT path AS folder, created_at_ms AS time FROM project_roots JOIN projects ON id = project_id',
@@ -190,4 +209,4 @@ async function createProject(parent, name) {
   return cwd;
 }
 
-module.exports = { createProject, knownProjects, projectDates, matchRepos };
+module.exports = { createProject, knownProjects, projectDates, matchRepos, claudeFolder, codexState, rows };

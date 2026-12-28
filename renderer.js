@@ -525,6 +525,7 @@ function renderSidebar() {
   if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
   document.getElementById('next-unread').disabled = ![...views.values()].some((v) => v.unread);
   renderRecent();
+  renderTree(); // Every change of a pane's state comes through here, and so does refreshWorkspaces every 15 seconds, which keeps the ages right.
 }
 
 // The projects that are not open, by name, last opened first. One click opens one on its start screen.
@@ -565,6 +566,149 @@ async function syncProjects(back = false) {
   if (!folders.length) return; // A record was being written. The next round reads it.
   const changed = folders.length !== knownFolders.length || folders.some((cwd) => !knownFolders.includes(cwd));
   if (changed || (back && Date.now() - datesRead > 60000)) await refreshRecent(folders);
+}
+
+// ---- progress of every project ----
+
+const STEPS = { done: 'Done', doing: 'In progress', todo: 'Not started' };
+const NO_SESSION = { '': 'No project is open, and no agent has worked on this computer yet.', working: 'No session is working.', needs: 'No session needs you.', done: 'No session is finished.' };
+let progress = null; // every agent session on this computer as main.js read it, null before the first reading
+let reading; // the first reading, asked for once
+let treeFilter = stored('treeFilter', ''); // the one state to show, or '' for every session
+const treeOpen = stored('treeOpen', {}); // project or session -> unfolded, where the user chose
+let drawn = ''; // what the tree shows, so a pane's status change does not rebuild the same rows under the mouse
+const unfolded = new Set(); // what unfolded by itself while its agent worked. It stays so, because a row must not fold away under the eye when the agent finishes.
+
+function showProgress(list) {
+  progress = list;
+  renderTree();
+}
+
+function toggleTree() {
+  const tree = document.getElementById('tree');
+  const inside = tree.contains(document.activeElement);
+  tree.hidden = !tree.hidden;
+  localStorage.setItem('tree', tree.hidden ? 'hidden' : 'shown');
+  document.getElementById('tree-button').setAttribute('aria-pressed', !tree.hidden);
+  if (tree.hidden) {
+    if (inside) focusedView()?.term?.focus(); // The keyboard was in the tree, and goes back to the terminal.
+    return;
+  }
+  // The agents' records are read from the first time the tree is shown, so a window that never shows it reads none.
+  reading ??= cmux.progress().then(showProgress, () => showProgress([]));
+  renderTree();
+}
+
+// Goes to the terminal that runs a session. A session without one opens in a pane of its project, where its agent goes on with it.
+function openSession(s) {
+  if (views.has(s.pane)) return focusPane(s.pane);
+  // A pane that holds this session already, in a project that is not on screen or with an agent that has ended, starts on it again.
+  // A second pane would be a second agent that writes to the same session.
+  for (const held of workspaces) {
+    const pane = Lib.leaves(held.tree).find((p) => p.kind === s.agent && p.sessionId === s.id);
+    if (!pane) continue;
+    if (views.has(pane.id)) return views.get(pane.id).running ? focusPane(pane.id) : restart(views.get(pane.id), false);
+    held.focus = pane.id;
+    return showWorkspace(held);
+  }
+  let ws = workspaces.find((w) => w.cwd.toLowerCase() === s.cwd.toLowerCase());
+  // The project's start screen gives way to the agent. Without one, the agent gets a pane beside the focused one.
+  let pane = ws && Lib.leaves(ws.tree).find((p) => p.kind === 'choose');
+  if (pane) {
+    if (views.has(pane.id)) destroyView(views.get(pane.id));
+  } else {
+    pane = newPane();
+    if (ws) ws.tree = Lib.split(ws.tree, ws.focus, 'row', pane);
+    else {
+      touch(s.cwd);
+      workspaces.push((ws = { name: folderName(s.cwd), cwd: s.cwd, tree: pane, focus: pane.id, branch: '' }));
+    }
+  }
+  Object.assign(pane, { kind: s.agent, sessionId: s.id });
+  ws.focus = pane.id;
+  showWorkspace(ws);
+}
+
+// Project, then its sessions with the newest first, then the steps each agent wrote down for itself.
+function renderTree() {
+  const tree = document.getElementById('tree');
+  if (tree.hidden) return;
+  for (const b of tree.querySelectorAll('.filters button')) b.setAttribute('aria-pressed', b.dataset.filter === treeFilter);
+  const list = document.getElementById('tree-list');
+  if (!progress) return list.replaceChildren(el('li', { className: 'none', textContent: 'Reading the sessions of Claude, Codex and Gemini.' }));
+  const now = Date.now();
+  const panes = [...views.values()].filter(isAgent).map((v) => ({ id: v.pane.id, kind: v.pane.kind, cwd: v.pane.cwd || v.ws.cwd, sessionId: v.pane.sessionId, started: v.started }));
+  const runs = Lib.sessionPanes(progress, panes);
+  const sessions = progress.map((s) => ({ ...s, pane: runs.get(s), state: Lib.sessionState(s, views.get(runs.get(s))?.state, now), age: Lib.since(s.time, now) }));
+  const projects = Lib.progressTree(sessions, workspaces.map((w) => w.cwd), treeFilter);
+  // Two projects with one name also show the folder they are in.
+  const names = projects.map((p) => projectDates[p.cwd]?.repo || folderName(p.cwd));
+  const labels = names.map((name, i) => (names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} in ${projects[i].cwd.split(/[\\/]/).filter(Boolean).slice(-2)[0]}`));
+  // Without the times, which change with every line an agent writes. The rows show ages, and a list made anew under the mouse loses a click.
+  const sig = JSON.stringify([projects, labels, treeFilter, treeOpen], (key, value) => (key === 'time' || key === 'started' ? undefined : value));
+  if (sig === drawn) return;
+  drawn = sig;
+
+  // A project or session whose agent works or waits unfolds by itself, until the user folds it.
+  const busy = (key, state) => {
+    if (state === 'working' || state === 'needs') unfolded.add(key);
+    return unfolded.has(key);
+  };
+  const fold = (key, open) => () => {
+    treeOpen[key] = !open;
+    localStorage.setItem('treeOpen', JSON.stringify(treeOpen));
+    renderTree();
+  };
+  const bar = (row, done, total, what) => {
+    const steps = el('progress', { max: total, value: done });
+    steps.setAttribute('aria-label', `Steps done in ${what}`);
+    row.append(el('span', { className: 'count', textContent: `${done} of ${total}` }), steps);
+  };
+  const sessionRow = (s) => {
+    const key = `${s.agent}:${s.id}`;
+    const title = s.title || `${LABELS[s.agent]} session`;
+    const open = s.total > 0 && (treeOpen[key] ?? busy(key, s.state));
+    const status = el('span', { className: 'status', textContent: STATES[s.state] || '' });
+    status.dataset.state = s.state;
+    const row = el('button', { className: 'row', title: `${title}\n${s.pane ? 'Go to its terminal' : `Open it in a ${LABELS[s.agent]} pane`}`, onclick: () => openSession(s) },
+      mark(el('b', { textContent: title }), s.agent), el('small', { textContent: s.age }), status);
+    row.dataset.key = `s:${key}`;
+    const item = el('li', { className: 'session' }, row);
+    item.dataset.state = s.state;
+    if (!s.total) return item; // An agent that wrote down no steps shows its state only.
+    bar(row, s.done, s.total, title);
+    const arrow = el('button', { className: 'fold', title: `${open ? 'Hide' : 'Show'} the steps`, onclick: fold(key, open) }, icon('arrow'));
+    arrow.dataset.key = `f:${key}`;
+    arrow.setAttribute('aria-label', `Steps of ${title}`);
+    arrow.setAttribute('aria-expanded', open);
+    item.prepend(arrow);
+    if (open) item.append(el('ul', { className: 'steps' }, ...s.steps.map((step) => {
+      const line = el('li', {}, el('span', { className: 'sr', textContent: `${STEPS[step.state]}: ` }), step.text);
+      line.dataset.state = step.state;
+      return line;
+    })));
+    return item;
+  };
+  const rows = projects.map((p, i) => {
+    const key = `p:${p.cwd.toLowerCase()}`;
+    const open = treeOpen[key] ?? (busy(key, p.state) || !!treeFilter); // A filter is a search for its sessions, so they show.
+    const dot = el('i', { className: 'dot' });
+    dot.dataset.state = p.state;
+    const row = el('button', { className: 'row', title: p.cwd, onclick: fold(key, open) }, icon('arrow'), dot, el('b', { textContent: labels[i] }));
+    row.dataset.key = key;
+    row.setAttribute('aria-expanded', open);
+    if (p.state) row.append(el('span', { className: 'sr', textContent: `, ${STATES[p.state]}, ` }));
+    if (p.needs) row.append(el('span', { className: 'needs', textContent: p.needs > 1 ? `${p.needs} need you` : '1 needs you' }));
+    if (p.total) bar(row, p.done, p.total, labels[i]);
+    const item = el('li', {}, row);
+    if (open) item.append(el('ul', {}, ...(p.sessions.length ? p.sessions.map(sessionRow) : [el('li', { className: 'none', textContent: 'No sessions yet.' })])));
+    return item;
+  });
+  // The list is made anew, so the scroll position and the keyboard's place are put back.
+  const [top, focus] = [list.scrollTop, list.contains(document.activeElement) && document.activeElement.dataset.key];
+  list.replaceChildren(...(rows.length ? rows : [el('li', { className: 'none', textContent: NO_SESSION[treeFilter] })]));
+  list.scrollTop = top;
+  if (focus) list.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
 }
 
 // ---- usage of the plans ----
@@ -1132,6 +1276,7 @@ function terminal(v) {
   v.observer.observe(box);
 
   v.running = true;
+  v.started = Date.now(); // A Codex or Antigravity session written to from now on is this pane's.
   renderSidebar(); // It is one more line under its project.
   const speak = el('button', { title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) }, icon('mic'), 'Speak');
   speak.setAttribute('aria-label', speak.title);
@@ -1198,6 +1343,7 @@ function appShortcut(e) {
     if (key === 'u') return nextUnread;
     if (key === 'a') return toggleOverview;
     if (key === 'b') return toggleSidebar;
+    if (key === 'p') return toggleTree;
     if (key === 'f') return () => toggleSolo();
     if (!active) return;
     if (key === 'd') return () => splitPane(active.focus, 'row');
@@ -1290,6 +1436,17 @@ document.getElementById('next-unread').onclick = nextUnread;
 document.getElementById('overview').onclick = toggleOverview;
 document.getElementById('hide-sidebar').onclick = toggleSidebar;
 if (localStorage.getItem('sidebar') === 'hidden') toggleSidebar();
+document.getElementById('tree-button').onclick = toggleTree;
+document.getElementById('hide-tree').onclick = toggleTree;
+for (const b of document.querySelectorAll('.filters button')) {
+  b.onclick = () => {
+    treeFilter = treeFilter === b.dataset.filter ? '' : b.dataset.filter; // A second click shows every session again.
+    localStorage.setItem('treeFilter', JSON.stringify(treeFilter));
+    renderTree();
+  };
+}
+cmux.onProgress(showProgress);
+if (localStorage.getItem('tree') === 'shown') toggleTree();
 document.getElementById('skills-button').onclick = showSkills;
 document.getElementById('usage-button').onclick = showUsage;
 document.getElementById('help-button').onclick = () => document.getElementById('help').showModal();

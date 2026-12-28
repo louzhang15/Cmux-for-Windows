@@ -130,6 +130,60 @@ test('a new project goes where most projects are', () => {
   assert.equal(Lib.usualParent([]), undefined);
 });
 
+test('a session takes the state of its pane, and a record that says "working" counts for 5 minutes', () => {
+  const min = 60000;
+  const s = (state, age) => Lib.sessionState({ state, time: 100 * min - age * min }, undefined, 100 * min);
+  assert.deepEqual([s('working', 4), s('working', 6), s('done', 6000), s('needs', 6000), s('', 0), s(undefined, 0)], ['working', '', 'done', 'needs', '', '']);
+  assert.equal(Lib.sessionState({ state: 'done', time: 0 }, 'needs', 100 * min), 'needs', 'the pane that runs it knows better');
+  assert.equal(Lib.sessionState({ state: 'done', time: 0 }, null, 100 * min), 'done', 'a pane without a state leaves the record its say');
+  assert.deepEqual([0.5, 5, 59, 60, 150, 1439, 1440, 3 * 1440].map((age) => Lib.since(10000 * min - age * min, 10000 * min)), ['now', '5 min ago', '59 min ago', '1 h ago', '2 h ago', '23 h ago', 'yesterday', '3 days ago']);
+  assert.equal(Lib.since(0, 10000 * min), '');
+});
+
+test('a pane runs the session it names, and a Codex or Gemini pane the newest one written since it started', () => {
+  const session = (agent, id, cwd, time) => ({ agent, id, cwd, time });
+  const sessions = [
+    session('claude', 'c1', 'C:\\w\\arm', 50),
+    session('codex', 'c1', 'C:\\w\\arm', 60), // the same id under another agent
+    session('codex', 'x1', 'C:\\w\\arm', 90),
+    session('codex', 'x2', 'C:\\w\\arm', 120),
+    session('codex', 'x3', 'C:\\w\\other', 130),
+    session('gemini', 'g1', 'c:\\W\\ARM', 110),
+    session('claude', 'c2', 'C:\\w\\arm', 140),
+  ];
+  const pane = (id, kind, started, sessionId, cwd = 'C:\\w\\arm') => ({ id, kind, cwd, sessionId, started });
+  const runs = (panes) => [...Lib.sessionPanes(sessions, panes)].map(([s, id]) => `${s.agent} ${s.id}=${id}`).sort().join();
+  assert.equal(runs([pane('p1', 'claude', 100, 'c1')]), 'claude c1=p1');
+  assert.equal(runs([pane('p1', 'claude', 100)]), '', 'Claude names its session itself, so none is guessed for it');
+  assert.equal(runs([pane('p1', 'codex', 100)]), 'codex x2=p1', 'the newest one of this agent and folder');
+  assert.equal(runs([pane('p1', 'codex', 121)]), '', 'nothing was written since the pane started');
+  assert.equal(runs([pane('p1', 'gemini', 100)]), 'gemini g1=p1', 'folders are compared without case');
+  // The pane that names x2 keeps it, so the second Codex pane of the folder gets the next one.
+  assert.equal(runs([pane('p1', 'codex', 80), pane('p2', 'codex', 80, 'x2')]), 'codex x1=p1,codex x2=p2');
+  assert.equal(runs([pane('p1', 'codex', 80), pane('p2', 'codex', 80)]), 'codex x1=p2,codex x2=p1', 'one session per pane');
+});
+
+test('the progress tree groups sessions by project, sums their steps and filters by state', () => {
+  const steps = (...states) => states.map((state) => ({ text: state, state }));
+  const sessions = [
+    { agent: 'claude', id: 'a', cwd: 'C:\\w\\arm', time: 10, state: 'done', steps: steps('done', 'done') },
+    { agent: 'codex', id: 'b', cwd: 'c:\\w\\ARM', time: 30, state: 'working', steps: steps('done', 'doing', 'todo') },
+    { agent: 'gemini', id: 'c', cwd: 'C:\\w\\base', time: 20, state: 'needs', steps: [] },
+    { agent: 'claude', id: 'd', cwd: 'C:\\w\\base', time: 5, state: '', steps: steps('todo') },
+  ];
+  const shape = (filter) => Lib.progressTree(sessions, ['C:\\w\\empty', 'C:\\w\\arm'], filter)
+    .map((p) => `${p.cwd} ${p.state} ${p.needs} ${p.done}/${p.total}: ${p.sessions.map((s) => `${s.id} ${s.done}/${s.total}`).join(', ')}`);
+  assert.deepEqual(shape(''), [
+    'C:\\w\\arm working 0 3/5: b 1/3, a 2/2', // one project under two spellings, its newest session first
+    'C:\\w\\base needs 1 0/1: c 0/0, d 0/1',
+    'C:\\w\\empty  0 0/0: ', // an open project without a session is listed too
+  ]);
+  assert.deepEqual(shape('working'), ['C:\\w\\arm working 0 1/3: b 1/3']);
+  assert.deepEqual(shape('needs'), ['C:\\w\\base needs 1 0/0: c 0/0']);
+  assert.deepEqual(shape('done'), ['C:\\w\\arm done 0 2/2: a 2/2']);
+  assert.deepEqual(Lib.progressTree([], [], ''), []);
+});
+
 test('a narrow terminal gets smaller letters', () => {
   assert.deepEqual([300, 480, 530, 580, 624, 1400].map(Lib.fontSize), [10, 10, 11, 12, 13, 13]);
 });

@@ -34,6 +34,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - The **3D** button in a terminal's title bar opens the project's newest CAD model next to that terminal, and closes it again. No model pane opens on its own.
 - The small arrow left of an open project unfolds its running agents and terminals, each with its state and latest message. A click goes to that terminal. The app remembers which projects are unfolded.
 - The sidebar folds away to a narrow strip of icons with the button at its top right, or Ctrl+Shift+B.
+- **Progress** in the sidebar (Ctrl+Shift+P) opens a tree of every project beside it: the project, under it its Claude, Codex and Gemini sessions with the newest first, and under a session the steps its agent wrote down. A session and a project show a bar and a count such as "3 of 7". A session that waits for you is marked, and **Working**, **Needs me** and **Done** narrow the tree. A click on a session goes to its terminal, or opens a terminal that picks the session up. The tree is hidden until you open it, and the rest of the window stays as it is. See [Progress](#progress).
 - **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
 - While one project fills the window, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
@@ -47,7 +48,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - An agent starts on a set model with nothing to choose: Claude on Opus 5.6, Codex on GPT-6.3-Astra, Gemini on Neon (XHigh). When an agent no longer offers that model, it starts on its newest one. The names are in `agentModels.js`.
 - Each agent pane has a model list in its title bar, with the newest model marked. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
-- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones.
+- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones, except in a pane that was opened from the progress tree, which continues its session.
 
 ## Keys
 
@@ -57,6 +58,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | Ctrl+Shift+A | All terminals at once, and back |
 | Ctrl+Shift+F | Fill the window with the current project, and back to all projects side by side |
 | Ctrl+Shift+B | Fold the sidebar away, and back |
+| Ctrl+Shift+P | Progress tree of every project, and back |
 | Ctrl+1 to Ctrl+9 | Go to workspace |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
 | Ctrl+Alt+arrows | Move between panes |
@@ -75,6 +77,25 @@ The app's keys do not work while a web page has the focus. Click a pane or the s
 - Codex sends terminal notifications, which the app turns on for its own panes.
 - Antigravity sends them only after you turn on **notifications** in its `/settings`.
 - Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026. The Gemini button runs `agy`, or `gemini` when only that is installed.
+
+## Progress
+
+The tree reads the records that the agents keep on this computer, and never writes to them. Reading starts when the tree is first opened. After that, whatever an agent writes shows within a second. The lists of Codex and Antigravity are SQLite databases, and SQLite writes a file beside a database that it reads. So each reading works on a copy in the temporary folder, which is deleted right after.
+
+| Agent | Sessions from | Steps | State |
+| --- | --- | --- | --- |
+| Claude | `.claude\projects\<folder>\<session>.jsonl` | The plan of the Claude desktop app (`update_plan`). Claude Code in a terminal writes no step list, so its sessions show only their state. | The last turn: running, ended or interrupted |
+| Codex | `threads` in `.codex\state_<n>.sqlite`, and each thread's record in `.codex\sessions` | `update_plan`, which Codex has not written since May 2026 | `task_started`, `task_complete`, `turn_aborted`, and a question (`request_user_input`) |
+| Gemini | `conversation_summaries.db` in `.gemini\antigravity` and `.gemini\antigravity-cli`, and each conversation's `transcript.jsonl` | `update_steps` | The last turn, and a question (`ask_question`, `ask_permission`) |
+
+- A session that runs in a pane of this app shows that pane's state, which Claude reports through its hooks. Any other session shows what its record says. A record that says "working" counts for five minutes after its last line, or after the last line of one of Claude's subagents.
+- A permission prompt of Claude leaves no line in its record, so **Needs you** shows for Claude only in a pane of this app.
+- Left out: subagents, sessions in a folder that is gone, sessions in the agents' own scratch folders, and threads on claude.ai.
+- The first reading takes the last 2 MB of each record. A step list written before that shows when the agent writes it again.
+- Codex packs a record away about a week after its session ended. Such a session is listed as finished, without steps.
+- A Codex or Gemini pane that this app started fresh is matched to the newest session of that agent in its folder.
+- A click on a session that a pane already holds goes to that pane, and starts its agent again if it has ended. The app knows which pane holds a session when the pane was opened from the tree, and for Claude from the first prompt typed in the pane. A session that was picked from an agent's own list of earlier sessions is known only after that prompt (Claude) or once the agent writes (Codex, Gemini), so a click before that opens it a second time. Claude Code 2.1.358 does not report the start of a session to this app's hooks.
+- An agent that is installed while the app runs shows its sessions after the app is started again. Until then the tree also keeps a deleted Codex or Antigravity session, and a session whose project folder was deleted.
 
 ## Full access
 

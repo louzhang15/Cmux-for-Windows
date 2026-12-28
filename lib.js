@@ -193,6 +193,71 @@ const Lib = {
     return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
   },
 
+  // "5 min ago" for a session's last write. From a day on it is ago().
+  since(time, now = Date.now()) {
+    const min = Math.floor((now - time) / 60000);
+    if (!time || min >= 1440) return Lib.ago(time, now);
+    return min < 1 ? 'now' : min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
+  },
+
+  // The state of a session in the progress tree: its pane's while a pane runs it and reports one, else what its record says.
+  // shortcut: a record's "working" counts for 5 minutes after its last write, so a longer quiet tool run shows no state. Ask the agent's process when that matters.
+  sessionState(session, paneState, now = Date.now()) {
+    if (paneState) return paneState;
+    return session.state === 'working' && now - session.time > 300000 ? '' : session.state || '';
+  },
+
+  // Which pane runs which session, as a Map of session -> pane id. panes is [{id, kind, cwd, sessionId, started}], the running agents.
+  // A pane that knows its session id comes first. Claude names its session through its hooks. Codex and Antigravity do not,
+  // so such a pane gets the newest session of its agent and folder that was written to since the pane started.
+  // shortcut: two panes of one agent in one folder can swap sessions, and a session from another terminal in that folder can be taken for the pane's. Read the id from the agent once it offers one.
+  sessionPanes(sessions, panes) {
+    const runs = new Map();
+    for (const p of panes) {
+      const s = sessions.find((s) => s.agent === p.kind && s.id === p.sessionId);
+      if (s) runs.set(s, p.id);
+    }
+    const known = new Set(runs.values());
+    for (const p of panes) {
+      if (known.has(p.id) || p.kind === 'claude') continue;
+      const s = sessions
+        .filter((s) => !runs.has(s) && s.agent === p.kind && s.cwd.toLowerCase() === p.cwd.toLowerCase() && s.time >= p.started)
+        .sort((a, b) => b.time - a.time)[0];
+      if (s) runs.set(s, p.id);
+    }
+    return runs;
+  },
+
+  // The progress tree: [{cwd, time, state, needs, done, total, sessions}], the project with the newest session first.
+  // The sessions carry their state already. folders are the open projects, which are listed without a session too.
+  // A filter leaves the sessions in that state and the projects that have one. The sums are those of the sessions left.
+  progressTree(sessions, folders, filter) {
+    const projects = new Map(folders.map((cwd) => [cwd.toLowerCase(), { cwd, sessions: [] }]));
+    for (const s of sessions) {
+      if (filter && s.state !== filter) continue;
+      const key = s.cwd.toLowerCase(); // "c:\x" and "C:\X" are one project
+      if (!projects.has(key)) projects.set(key, { cwd: s.cwd, sessions: [] });
+      const steps = s.steps || []; // A record without a list must not take the sidebar down with it.
+      projects.get(key).sessions.push({ ...s, steps, done: steps.filter((step) => step.state === 'done').length, total: steps.length });
+    }
+    return [...projects.values()]
+      .filter((p) => !filter || p.sessions.length)
+      .map((p) => {
+        p.sessions.sort((a, b) => b.time - a.time);
+        const sum = (key) => p.sessions.reduce((n, s) => n + s[key], 0);
+        return {
+          ...p,
+          time: p.sessions[0]?.time || 0,
+          // The most urgent session speaks for the project.
+          state: ['needs', 'working', 'done'].find((state) => p.sessions.some((s) => s.state === state)) || '',
+          needs: p.sessions.filter((s) => s.state === 'needs').length,
+          done: sum('done'),
+          total: sum('total'),
+        };
+      })
+      .sort((a, b) => b.time - a.time); // sort is stable, so open projects without a session keep their order, last
+  },
+
   // Ports that the processes in `roots`, or any process they started, listen on.
   // procs is [[pid, parent pid]], listeners is [[port, pid]].
   // shortcut: a parent pid that Windows gave to a new process adopts the wrong children, compare start times if a wrong port shows.
