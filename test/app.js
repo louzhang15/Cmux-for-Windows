@@ -517,6 +517,12 @@ const { ANSWERS } = require('./answers');
     await app.run(`document.querySelector('[data-key="s:claude:${fresh}"]').click()`);
     assert.equal(await app.run('active.cwd + "|" + workspaces.length + "|" + focusedView().pane.kind + " " + focusedView().pane.sessionId'), `${home}|4|claude ${fresh}`);
     assert.equal(await resumed(fresh), true);
+    // Codex and Antigravity each have their own way to go on with a session.
+    for (const [agent, how] of [['codex', 'resume'], ['gemini', '--conversation']]) {
+      const session = require('crypto').randomUUID();
+      await app.run(`openSession(${JSON.stringify({ agent, id: session, cwd: home })})`);
+      await until(async () => (await app.screen()).replace(/\s/g, '').includes(`ARGS${how}${session}`), `${agent} started on the session`);
+    }
     await app.run('closeWorkspace(active)');
     await app.run(`setStatus(views.get("${armPane}"), { state: null, message: "" }); views.get("${armPane}").pane.kind = "shell"`);
     await app.run('document.getElementById("hide-tree").click()');

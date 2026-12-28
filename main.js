@@ -46,7 +46,7 @@ const AGENTS = {
     commands: ['agy', 'gemini'],
     install: 'winget install --exact --id Google.AntigravityCLI',
     // Antigravity has no flag for its session list, so the pane starts on its /resume command.
-    // shortcut: not run for real, because agy's first-run consent screen is the user's to pass. Check it once they have.
+    // shortcut: agy 1.6.4 starts with these flags, but nothing past its first-run setup was run, because that consent is the user's. Check it once they have.
     // shortcut: -c and --model are agy's flags, the retired `gemini` command gets them too.
     // A session picked in the progress tree is opened by its id.
     args: ({ sessionId, resume, cont, model }) =>
