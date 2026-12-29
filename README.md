@@ -30,10 +30,10 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - The sidebar lists the TCP ports that a workspace's panes listen on, such as a dev server's 5173. The list updates every 15 seconds.
 - The sidebar links the pull request of the workspace's branch, with its state. This needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 - Every open project has its own share of the window, side by side, so several projects are worked on at once. The corners button in a pane's title bar (Ctrl+Shift+F, or a double click on the title bar) fills the window with one project, and brings the others back.
-- Inside a project, panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
+- Inside a project, panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser, or 3D models and artifacts.
 - Several agents work on one project at once, each in its own copy if you want, so that none overwrites the work of another. See [Several agents on one project](#several-agents-on-one-project).
 - The **+** next to an open project in the sidebar adds an agent to it, in the largest pane of that project.
-- The **3D** button in a terminal's title bar opens the project's newest CAD model next to that terminal, and closes it again. No model pane opens on its own.
+- The **3D + artifacts** button in every terminal's title bar opens what its agent made next to that terminal: 3D models, web pages, pictures, PDFs and Claude's artifacts. A second click closes it. No such pane opens on its own. See [3D models and artifacts](#3d-models-and-artifacts).
 - The small arrow left of an open project unfolds its running agents and terminals, each with its state and latest message. A click goes to that terminal. The app remembers which projects are unfolded.
 - The sidebar folds away to a narrow strip of icons with the button at its top right, or Ctrl+Shift+B.
 - **Tasks** in the sidebar (Ctrl+Shift+P) shows who works on what. **Running now** lists every agent that works or waits for you, in all projects, with its task, its project, its copy and since when. **All projects** is a tree below it: the project, its branches, on each branch the Claude, Codex and Gemini sessions with the newest first, and under a session the steps its agent wrote down. A session and a project show a bar and a count such as "3 of 7", and a copy shows how many files differ from the project. **Working**, **Needs you** and **Finished** narrow the tree. A click on a task goes to its terminal, or opens a terminal that picks the session up. The numbers on the button count the agents that wait and that work, also while the list is closed. See [Tasks](#tasks).
@@ -51,7 +51,10 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - Each agent pane has a model list in its title bar, with the newest model marked. A pane narrower than about 300 pixels hides it until the pane is wider, for example with the corners button. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
 - When an agent ends, a line at the bottom of its pane says so, and **Start again** brings it back with its conversation.
-- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini continue theirs when the app saw which conversation the pane had, and start a new one otherwise.
+- Every terminal returns when the app is opened again, and each agent has its conversation back. Codex and Gemini take the conversation that the app saw in the pane. When it did not see which one, they take the newest in that folder, or show their list when another pane of the same agent works there or the conversation came from that list.
+- An agent that worked or waited for your answer when the window closed, the app crashed or Windows shut down says so at the bottom of its pane. **Continue** starts it again with the request to go on where it left off. **Not now** removes the line. With two or more such agents, **Continue all** in the sidebar does it for all of them. Nothing is sent without a click. When the app did not see which conversation a Codex or Gemini pane had, the line has no **Continue**.
+- **Restart** in the sidebar closes the app and opens it again, for example after an update of its code. Each agent that works is told to finish its step and end its turn, and a line at the bottom shows who the app waits for. After 2 minutes the line offers **Restart anyway**. **Cancel** tells those agents to go on. After the restart the agents that worked go on by themselves. One that had asked you something shows the line with **Continue**. See [Restart from a terminal](#restart-from-a-terminal).
+- A PowerShell pane returns as a new shell in its folder. What ran in it, such as a dev server, is not started again, and its earlier output is gone.
 
 ## Several agents on one project
 
@@ -95,6 +98,20 @@ A copy starts from the last commit. It does not have changes that are not commit
 
 The app's keys do not work while a web page has the focus. Click a pane or the sidebar first.
 
+## Restart from a terminal
+
+An agent, or a command in any pane, restarts the app with one request. The address and the token are in each pane's environment, and a request without the token is refused.
+
+```bash
+curl -X POST -H "X-Cmux-Token: $CMUX_TOKEN" -H "X-Cmux-Pane: $CMUX_PANE" "$CMUX_RESTART_URL"
+```
+
+```powershell
+irm $env:CMUX_RESTART_URL -Method Post -Headers @{ 'X-Cmux-Token' = $env:CMUX_TOKEN; 'X-Cmux-Pane' = $env:CMUX_PANE }
+```
+
+The answer comes at once and asks the agent to end its turn. The app waits for it as for the others. A plain terminal is not waited for, so what runs in one is stopped.
+
 ## Agent status
 
 - Claude reports its own status through hooks. The app passes them with `--settings`, so your Claude settings stay unchanged.
@@ -135,11 +152,26 @@ The list reads the records that the agents keep on this computer, and never writ
 An agent can then change or delete any file your Windows account can reach. Keep work in Git and backups elsewhere.
 Agents that are already running keep the access they started with.
 
-## 3D models
+## 3D models and artifacts
 
-The **3D** button in a terminal's title bar opens a **3D model** pane beside it, and closes it again. The pane draws the newest STEP, STL, 3MF, OBJ or GLB file of the project, so it shows what the agent just made. The list at the top of the pane pins one file instead. The start screen of a pane has the choice **3D model** (key 9) too. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
+Every terminal has a **3D + artifacts** button in its title bar. A terminal narrower than 700 pixels shows it as **3D**. It opens a pane beside that terminal, and closes it again. The pane follows the newest file, so it shows what the agent just made. The button turns blue when Claude made something and the pane is closed.
 
-When an agent writes the file again, the pane draws the new version and keeps the view. A 17 MB STEP file takes about 14 seconds to draw, and the app stays usable meanwhile. A model file name in an agent's output is a link, and a click opens that model beside the pane.
+| Part of the pane | What it does |
+| --- | --- |
+| **3D** and **Artifacts** | The two tabs, with the number of files on each. 3D has STEP, STL, 3MF, OBJ and GLB files. Artifacts has web pages (HTML), SVG, PNG, JPG, GIF, WebP and PDF files, and what Claude published on claude.ai |
+| **←** and **→** | One older, one newer |
+| The list | Picks one file, or follows the newest again |
+| **Open** | Shows it on the whole screen, inside this app. **Close** or Esc goes back to the terminals |
+| **What should change** | Type the change and press Enter. It goes to the agent of that terminal with the name of the file, and the pane shows the new version when the agent has written it |
+
+- A new version replaces the old one within 3 seconds, or up to 20 in a folder with thousands of pictures. A page keeps its place, and a model keeps its view.
+- A file name in an agent's output is a link, and a click shows that file in the pane. So does a click on the address of a claude.ai artifact. Ctrl+click opens the address in your browser.
+- Drag to turn a model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height. A 17 MB STEP file takes about 14 seconds to draw, and the app stays usable meanwhile.
+- Claude reports which files it wrote, also outside the project folder. So with several Claude terminals in one folder, each pane follows its own agent. Codex, Gemini and files that a script writes are found by looking through the project folder, so terminals that share a folder can follow the same one of those.
+- An artifact that Claude published without a file on this computer needs a claude.ai sign-in inside the pane. Ctrl+click on its address opens it in your browser instead.
+- A web page on this computer gets its own pictures, styles and scripts. It cannot read other files, as in any browser.
+- `node_modules`, `.next` and `graphify-out` are left out, and so is everything more than 5 folders deep.
+- The start screen of a pane has the choice **3D and artifacts** (key 9) too.
 
 ## Skills
 

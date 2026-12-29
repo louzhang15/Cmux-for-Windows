@@ -31,6 +31,11 @@ async function start(dataDir, env = process.env, focused = true, args = []) {
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
   const exited = new Promise((r) => child.on('exit', r));
+  return attach({ port, focused, exited, kill: () => child.kill(), log: () => log });
+}
+
+// Drives the app that listens on a port. kill ends it at once, as a crash does, so it gets no chance to save.
+async function attach({ port, focused, exited, kill, log }) {
   const target = await until(
     () => fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.url.endsWith('index.html'))).catch(() => null),
     'window'
@@ -65,14 +70,29 @@ async function start(dataDir, env = process.env, focused = true, args = []) {
   };
   return {
     cdp, run, key, errors, exited,
-    log: () => log,
+    log,
     type: (text) => cdp('Input.insertText', { text }),
     enter: () => run('cmux.write(active.focus, "\\r"), focusedView().term.input("", true)'),
     screen: () => run(`(() => { const t = focusedView()?.term; if (!t) return ''; const b = t.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + '\\n'; return s.trimEnd(); })()`),
     shot: async (file) => fs.writeFileSync(file, Buffer.from((await cdp('Page.captureScreenshot')).result.data, 'base64')),
+    kill: () => { kill(); return exited; },
+    // The app that this one starts in its place when it restarts itself. It is no child of the test, so it is known by its process id.
+    next: async () => {
+      if (await Promise.race([exited, sleep(20000).then(() => { kill(); return 'late'; })])) throw new Error('App did not end for its restart');
+      const { webSocketDebuggerUrl } = await until(() => fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json()).catch(() => null), 'the restarted app');
+      const ws = new WebSocket(webSocketDebuggerUrl);
+      await new Promise((r) => (ws.onopen = r));
+      const info = new Promise((r) => (ws.onmessage = (m) => r(JSON.parse(m.data))));
+      ws.send(JSON.stringify({ id: 1, method: 'SystemInfo.getProcessInfo' }));
+      const { id } = (await info).result.processInfo.find((p) => p.type === 'browser');
+      ws.close();
+      const alive = () => { try { return process.kill(id, 0); } catch { return false; } };
+      const ended = (async () => { while (alive()) await sleep(200); return 0; })();
+      return attach({ port, focused, exited: ended, kill: () => process.kill(id), log });
+    },
     close: async () => {
       cdp('Runtime.evaluate', { expression: 'window.close()' });
-      const code = await Promise.race([exited, sleep(10000).then(() => { child.kill(); throw new Error('App did not close'); })]);
+      const code = await Promise.race([exited, sleep(15000).then(() => { kill(); throw new Error('App did not close'); })]);
       if (code) throw new Error(`App ended with exit code ${code}`);
     },
   };

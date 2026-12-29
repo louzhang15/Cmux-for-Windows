@@ -261,7 +261,10 @@ const { ANSWERS } = require('./answers');
     assert.equal(await app.run('active.focus + views.get("p1").unread'), 'p1false');
     await post({ hook_event_name: 'Stop' });
     await until(() => app.run(`views.get('p1').state === 'done'`), 'done');
-    await app.run(`views.get('p1').pane.kind = 'shell'`);
+    // A page that Claude wrote lights up the 3D button of its terminal.
+    await post({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: path.join(data, 'plan.html') } });
+    await until(() => app.run(`views.get('p1').pane.made?.[0].file === ${JSON.stringify(path.join(data, 'plan.html'))} && views.get('p1').el.querySelector('.cad.new')?.title.endsWith('plan.html, which Claude just made')`), 'the page that Claude made');
+    await app.run(`setStatus(views.get('p1'), { state: null, message: '' }); delete views.get('p1').pane.made; views.get('p1').pane.kind = 'shell'`);
     console.log('ok hook status, waiting mark and jump');
 
     assert.deepEqual(app.errors, []);
@@ -324,7 +327,33 @@ const { ANSWERS } = require('./answers');
     // A newer file takes over, because the pane follows the newest model.
     fs.writeFileSync(path.join(project, 'next.stl'), fs.readFileSync(stl, 'utf8').replace('vertex 30 0 0', 'vertex 40 0 0'));
     await until(async () => (await modelStatus()) === '1 triangles, 40 \u00D7 20 \u00D7 0', 'newest model drawn');
-    assert.deepEqual(await app.run('"made cad/arm.step and C:\\\\out\\\\b.STL, not notes.txt".match(Lib.MODEL_PATH)'), ['cad/arm.step', 'C:\\out\\b.STL']);
+    // A web page is on the other tab. It may use its own files, and must not read others.
+    const page = (what) => app.run(`${modelView}.el.querySelector("webview").executeJavaScript(${JSON.stringify(what)})`);
+    const pressed = () => app.run(`${modelView}.el.querySelector(".tools [aria-pressed=true]").textContent`);
+    fs.writeFileSync(path.join(project, 'look.css'), 'h1 { color: rgb(1, 2, 3) }');
+    const html = path.join(project, 'report.html');
+    fs.writeFileSync(html, '<link rel="stylesheet" href="look.css"><h1>First</h1><iframe src="../state.json"></iframe><script>fetch("../state.json").then(() => (window.got = "read"), () => (window.got = "blocked"))</script>');
+    await until(async () => (await pressed()) === 'Artifacts 1' && (await page('window.got').catch(() => '')), 'the web page, as the newest work');
+    assert.equal(await page('[window.got, getComputedStyle(document.querySelector("h1")).color, document.querySelector("iframe").contentDocument?.body?.textContent || ""].join("|")'), 'blocked|rgb(1, 2, 3)|');
+    fs.writeFileSync(html, '<h1>Second</h1>');
+    await until(async () => (await page('document.querySelector("h1").textContent').catch(() => '')) === 'Second', 'changed page shown again');
+    await app.run(`${modelView}.el.querySelector(".tools button").click()`);
+    await until(async () => (await pressed()) === '3D 2' && (await app.run(`${modelView}.el.querySelector("webview").hidden`)), 'the 3D tab');
+    await app.run(`${modelView}.el.querySelector('[title="Older"]').click()`);
+    await until(async () => (await modelStatus()) === '1 triangles, 30 \u00D7 20 \u00D7 0', 'the older model');
+    // Open shows it on the whole screen, and Esc in the page or Close goes back.
+    const opener = `${modelView}.el.querySelector(".tools > button:last-child")`;
+    const [ox, oy] = await app.run(`(() => { const b = ${opener}.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, x: ox, y: oy, button: 'left', clickCount: 1 });
+    await until(() => app.run(`document.fullscreenElement?.className === "model" && ${opener}.textContent === "Close"`), 'the whole screen');
+    await app.run(`${modelView}.el.querySelector("webview").sendInputEvent({ type: "keyDown", keyCode: "Escape" })`);
+    await until(() => app.run('!document.fullscreenElement'), 'Esc in the page');
+    for (const type of ['mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, x: ox, y: oy, button: 'left', clickCount: 1 });
+    await until(() => app.run('!!document.fullscreenElement'), 'the whole screen again');
+    await app.run(`${opener}.click()`);
+    await until(() => app.run(`!document.fullscreenElement && ${opener}.textContent === "Open"`), 'back in the window');
+    fs.rmSync(html);
+    await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind === "codex").id)');
     // A second click on the 3D button closes the model.
     await app.run('focusedView().el.querySelector(".cad").click()');
     assert.equal(await modelPanes(), 0);
@@ -354,7 +383,7 @@ const { ANSWERS } = require('./answers');
     await app.cdp('Emulation.clearDeviceMetricsOverride');
     fs.rmSync(stl);
     fs.rmSync(path.join(project, 'next.stl'));
-    console.log('ok the 3D button shows the model of the project next to the agent, following the newest file');
+    console.log('ok the 3D button shows the models and web pages of the project next to the agent, following the newest file');
     console.log('ok the model picker restarts the agent with the chosen model');
     await app.run('window.confirm = () => false; document.getElementById("full-access").click()');
     assert.equal(await app.run('fullAccess'), false);

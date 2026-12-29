@@ -95,7 +95,7 @@ async function show({ name, data, keepView }) {
     const center = box.getCenter(new THREE.Vector3());
     const reach = Math.max(size.length(), 1e-6);
     controls.target.copy(center);
-    camera.position.copy(center).add(new THREE.Vector3(1, 0.8, 1).normalize().multiplyScalar(reach * 1.4));
+    camera.position.copy(center).add(new THREE.Vector3(1, 0.8, 1).normalize().multiplyScalar(reach * 1.4 * Math.max(1, innerHeight / Math.max(innerWidth, 1)))); // further away in a narrow pane, so the whole model shows
     camera.near = reach / 1000;
     camera.far = reach * 100;
     camera.updateProjectionMatrix();

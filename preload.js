@@ -7,6 +7,8 @@ const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('cmux', {
   init: invoke('init'),
   save: send('save'),
+  restart: send('restart'),
+  onRestart: on('restart'),
   pickFolder: invoke('pick-folder'),
   createProject: invoke('create-project'),
   projects: invoke('projects'),
@@ -18,11 +20,10 @@ contextBridge.exposeInMainWorld('cmux', {
   speech: invoke('speech'),
   transcribe: invoke('speech:transcribe'),
   onSpeech: on('speech:status'),
-  models: invoke('models:list'),
+  works: invoke('works'),
   agentModels: invoke('agent-models'),
   usage: invoke('usage'),
   readModel: invoke('models:read'),
-  modelChanged: invoke('models:changed'),
   copies: invoke('copies'),
   uncommitted: invoke('copies:uncommitted'),
   addCopy: invoke('copies:add'),
@@ -44,4 +45,5 @@ contextBridge.exposeInMainWorld('cmux', {
   onExit: on('pty:exit'),
   onHook: on('hook'),
   onFocusPane: on('focus-pane'),
+  onEscape: on('escape'),
 });

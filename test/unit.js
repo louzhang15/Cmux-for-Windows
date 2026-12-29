@@ -78,6 +78,18 @@ test('only real notifications count', () => {
   assert.equal(Lib.oscMessage(99, 'i=1;Hello'), 'Hello');
 });
 
+test('a pane keeps what its agent works on, for a start after the window was closed', () => {
+  const asked = Lib.task('working', 'Add a cart', undefined);
+  assert.deepEqual(asked, { state: 'working', text: 'Add a cart' });
+  assert.deepEqual(Lib.task('needs', 'Permission needed: Bash', asked), { state: 'needs', text: 'Add a cart' });
+  assert.deepEqual(Lib.task('working', Lib.NOTES.wrapUp, asked), asked, 'a note of this app is no new task');
+  assert.deepEqual(Lib.task('working', undefined, undefined), { state: 'working', text: '' });
+  assert.equal(Lib.task('done', 'Finished', asked), undefined);
+  assert.equal(Lib.task(null, '', asked), undefined);
+  assert.doesNotMatch(Lib.NOTES.goOn, /['"%&|<>^]/, 'it is part of a command line');
+  assert.ok(Object.values(Lib.NOTES).every((note) => note.length < 200 && !note.includes('\n')), 'a hook reports the whole note');
+});
+
 test('a finished turn and a question are told apart', () => {
   assert.equal(Lib.noticeState('Approval requested: npm install'), 'needs');
   assert.equal(Lib.noticeState('Waiting for you'), 'needs');
@@ -89,6 +101,14 @@ test('address bar text', () => {
   assert.equal(Lib.parseUrl('github.com'), 'https://github.com');
   assert.equal(Lib.parseUrl('two words'), 'https://www.google.com/search?q=two%20words');
   assert.equal(Lib.parseUrl('javascript:alert(1)').startsWith('https://www.google.com/'), true);
+});
+
+test('files that a pane can show are found in a line of output', () => {
+  const folder = 'C:\\Users\\z\\Personal Apps\\arm (2)';
+  const found = (line) => line.match(Lib.workPaths(folder));
+  assert.deepEqual(found('made cad/arm.step and C:\\out\\b.STL, not notes.txt'), ['cad/arm.step', 'C:\\out\\b.STL']);
+  assert.deepEqual(found(`Wrote ${folder}\\site\\a.html.`), [`${folder}\\site\\a.html`], "the project's own folder may have spaces");
+  assert.deepEqual(found('see "b.svg" (c.png), http://localhost:3000/index.html'), ['b.svg', 'c.png'], 'a web address is no file');
 });
 
 test('the view of all terminals picks the columns that keep the tiles largest', () => {

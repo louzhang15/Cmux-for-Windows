@@ -26,6 +26,7 @@ const { start, until, sleep } = require('./driver');
   const runs = path.join(data, 'runs.txt');
   fs.writeFileSync(runs, '');
   write(fakes, 'agent.js', `require('fs').appendFileSync(${JSON.stringify(runs)}, process.argv[2] + '|' + process.cwd() + '|' + process.argv.slice(3).join(' ') + '\\n');
+require('fs').writeFileSync(${JSON.stringify(path.join(data, 'address.json'))}, JSON.stringify([process.env.CMUX_RESTART_URL, process.env.CMUX_TOKEN]));
 process.stdin.setRawMode?.(true);
 process.stdout.write('READY ' + process.argv[2] + '\\r\\n> ');
 process.stdin.on('data', (b) => (b[0] === 3 ? process.exit() : 0, process.stdout.write(b.toString().replace(/\\r/g, '\\r\\nSENT\\r\\n> '))));`);
@@ -45,7 +46,7 @@ process.stdin.on('data', (b) => (b[0] === 3 ? process.exit() : 0, process.stdout
     { name: 'gone', cwd: gone, tree: { id: 'g1', kind: 'claude' }, focus: 'g1' },
   ] }));
 
-  const app = await start(user, env);
+  let app = await start(user, env);
   const started = () => fs.readFileSync(runs, 'utf8').split('\n').filter(Boolean).map((line) => line.split('|'));
   const inPane = (text) => until(async () => (await app.screen()).includes(text), text, 30000);
   const text = (selector) => app.run(`document.querySelector(${JSON.stringify(selector)})?.textContent || ''`);
@@ -222,6 +223,44 @@ process.stdin.on('data', (b) => (b[0] === 3 ? process.exit() : 0, process.stdout
     await app.run('document.querySelector(".ended button").click()');
     await until(() => started().length > runsBefore, 'the agent started again', 30000);
     assert.equal(await app.run('document.querySelectorAll(".ended").length'), 0);
+    // Two agents in one folder: each terminal has its own pane for what its agent makes, and a change is asked for in that pane.
+    const viewer = (of) => `views.get(Lib.leaves(active.tree).find((p) => p.of === "${of}")?.id)`;
+    const inViewer = (of, code) => app.run(`((v) => ${code})(${viewer(of)})`);
+    for (const [of, name] of [['a1', 'first'], [ended, 'second']]) {
+      write(shop, `${name}.html`, `<h1>${name}</h1>`);
+      await app.run(`views.get("${of}").pane.made = [{ file: ${JSON.stringify(path.join(shop, `${name}.html`))}, at: 1 }]; views.get("${of}").el.querySelector(".cad").click()`);
+    }
+    for (const [of, name] of [['a1', 'first'], [ended, 'second']]) {
+      await until(() => inViewer(of, `v.el.querySelector("select").selectedOptions[0]?.textContent === "Newest: ${name}.html"`), `the work of the agent of ${of}`);
+    }
+    await shot('artifacts');
+    // The page that a change is being written for stays when a newer one appears. The arrows still go to others.
+    const chosen = () => inViewer('a1', 'v.el.querySelector(".change input").placeholder');
+    await inViewer('a1', '(v.el.querySelector(".change input").value = "make it", v.el.querySelector(".change input").oninput())');
+    write(shop, 'third.html', '<h1>third</h1>');
+    await inViewer('a1', 'v.refresh()');
+    assert.equal(await chosen(), 'What should change in first.html?');
+    await inViewer('a1', 'v.el.querySelector(\'[title="Newer"]\').click()');
+    await until(async () => (await chosen()) !== 'What should change in first.html?', 'another page');
+    fs.rmSync(path.join(shop, 'third.html'));
+    await inViewer('a1', '(v.el.querySelector(".change input").value = "", v.el.querySelectorAll(".tools button")[1].click())');
+    await until(async () => (await chosen()) === 'What should change in first.html?', 'the newest page of this agent again');
+    const change = () => inViewer('a1', '(v.el.querySelector(".change input").value ||= "make it blue", v.el.querySelector(".change .send").click(), [v.el.querySelector(".change .send").textContent, v.el.querySelector(".status").textContent, v.el.querySelector(".change input").value].join("|"))');
+    await app.run('setStatus(views.get("a1"), { state: "needs", message: "May I?" }); focusPane("a1")');
+    assert.equal(await change(), 'Ask Claude|Claude waits for your answer first|make it blue', 'Enter would answer the question');
+    await app.run('setStatus(views.get("a1"), { state: null, message: "" })');
+    assert.equal(await change(), 'Ask Claude|Sent to Claude|');
+    // Without the first word: the stand-in agent echoed the Escape of an earlier check, and the terminal reads Escape and I as one sign.
+    await until(async () => (await app.screen()).replace(/\s+/g, '').includes(`${path.join(shop, 'first.html')}:makeitblue`.replace(/\s+/g, '')), 'the change in the terminal of the agent');
+    // However narrow a terminal is, its 3D button stays, and no button leaves the title bar.
+    await app.run('setStatus(views.get("a1"), { state: "needs", message: "May I?" })');
+    for (const width of [600, 420, 300, 260, 232]) {
+      await app.run(`views.get("a1").el.style.width = "${width}px"`);
+      assert.equal(await app.run('(() => { const h = views.get("a1").el.querySelector("header"); const edge = h.getBoundingClientRect().right; return [...h.querySelectorAll("button")].filter((b) => b.offsetWidth && b.getBoundingClientRect().right > edge).length + " " + !!h.querySelector(".cad").offsetWidth; })()'), '0 true', `${width} pixels`);
+    }
+    for (const of of ['a1', ended]) await app.run(`setStatus(views.get("${of}"), { state: null, message: "" }); views.get("${of}").el.querySelector(".cad").click()`);
+    assert.equal(await app.run('Lib.leaves(active.tree).some((p) => p.kind === "model")'), false);
+    console.log('ok each terminal shows the work of its own agent, and a change is sent to that agent');
     // The button for waiting agents goes to one that asks, also when its pane was looked at before.
     await app.run('setStatus(views.get("a1"), { state: "needs", message: "May I?" }); views.get("a1").unread = false; renderSidebar()');
     await app.run('document.getElementById("next-unread").click()');
@@ -238,15 +277,98 @@ process.stdin.on('data', (b) => (b[0] === 3 ? process.exit() : 0, process.stdout
     assert.ok(started().every(([who, dir]) => dir !== home && who !== 'agy'), 'no agent runs in the home folder, and the closed Gemini pane started none');
     assert.equal(fs.existsSync(path.join(data, 'planted')), false, "the repository's own gh.cmd did not run");
     console.log('ok agents start only in the right folder, and keys, clicks and closing do what they say');
+
+    // ---- agents that were at work when the app went away ----
+    const [cart, bolt, paint] = ['a', 'b', 'd'].map((c) => `${c.repeat(8)}-1111-4222-8333-444444444444`);
+    fs.mkdirSync(path.join(home, '.claude', 'projects', 'shop'), { recursive: true });
+    write(path.join(home, '.claude', 'projects', 'shop'), `${cart}.jsonl`, '');
+    await app.run('showWorkspace(workspaces[0])');
+    const third = await addCodex(); // the app never sees which conversation this one has
+    await app.run(`views.get("a1").pane.sessionId = "${cart}"; setStatus(views.get("a1"), Lib.claudeStatus({ hook_event_name: "UserPromptSubmit", prompt: "Add a cart" }))`);
+    await app.run(`views.get("o1").pane.sessionId = "${bolt}"; for (const id of ["o1", "${third}"]) { views.get(id).term.input("\\r", true); setStatus(views.get(id), { state: "needs", message: "Approval requested" }); }`);
+    const stored = () => JSON.parse(fs.readFileSync(path.join(user, 'state.json'), 'utf8')).workspaces;
+    await until(() => /"task":\{"state":"working","text":"Add a cart"\}/.test(JSON.stringify(stored()[0])) && /"task"/.test(JSON.stringify(stored()[1])), 'the work of each agent in the saved layout');
     assert.deepEqual(app.errors, []);
+    await app.kill();
+    const line = (id) => app.run(`(() => { const bar = views.get("${id}")?.body.querySelector(".ended"); return bar ? [...bar.children].map((c) => c.textContent).join("|") : ""; })()`);
+    const runsOf = async (from, n) => (await until(() => started().length >= from + n && started().slice(from), `${n} agents started`, 30000)).map(([who, , args]) => `${who} ${args.replace(/^--settings \S+ /, '').replace(/ -c tui\S+/g, '').replace(/ ?(--model|-m) \S+/, '')}`).sort();
+    let from = started().length;
+    app = await start(user, env);
+    // Each is back with its own conversation, and nothing was sent to it.
+    assert.deepEqual(await runsOf(from, 2), [`claude --resume ${cart}`, 'codex resume --last']);
+    assert.equal(await line('a1'), 'Claude was stopped while it was working: Add a cart. Continue?|Continue|Not now');
+    assert.equal(await line(third), 'Codex was stopped while it waited for you. Ask it to go on in its conversation.|OK');
+    const all = () => app.run('(() => { const b = document.getElementById("continue-all"); return b.hidden ? "" : b.textContent; })()');
+    assert.equal(await all(), 'Continue all 2 agents', 'the one in the project that is not on screen counts too');
+    if (process.env.CMUX_SHOTS) await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+    await shot('stopped');
+    from = started().length;
+    const goOn = await app.run('Lib.NOTES.goOn');
+    await app.run('document.getElementById("continue-all").click()');
+    assert.deepEqual(await runsOf(from, 2), [`claude --resume ${cart} ${goOn}`, `codex resume ${bolt} ${goOn}`]);
+    assert.equal(`${await all()}${await line('a1')}${await line('o1')}${await app.run('active.name')}`, 'web shop');
+    assert.equal(await app.run('views.get("o1").state'), 'working');
+    // A window that is closed while Claude waits for an answer. The agents end with it, and that is not the end of their work.
+    await app.run('setStatus(views.get("a1"), Lib.claudeStatus({ hook_event_name: "PermissionRequest", tool_name: "Bash" })); views.forEach((v) => (v.running = false))'); // so that no question holds up the closing
+    assert.deepEqual(app.errors, []);
+    await app.close();
+    from = started().length;
+    app = await start(user, env);
+    await runsOf(from, 2);
+    assert.equal(await line('a1'), 'Claude was stopped while it waited for you: Add a cart. Continue?|Continue|Not now');
+    await app.run('[...views.get("a1").body.querySelectorAll(".ended button")][1].click()');
+    assert.equal(await line('a1'), '');
+    await until(() => !/"text":"Add a cart"/.test(JSON.stringify(stored())), 'the answer saved');
+    // A prompt that the user types is new work, so the question goes.
+    await app.run('views.get("a1").pane.task = { state: "working", text: "Add a cart" }; restart(views.get("a1"), true)');
+    assert.match(await line('a1'), /Continue\?/);
+    await app.run('setStatus(views.get("a1"), Lib.claudeStatus({ hook_event_name: "UserPromptSubmit", prompt: "Paint it red" }))');
+    assert.equal(`${await line('a1')}${await app.run('views.get("a1").pane.task.text')}`, 'Paint it red');
+    await app.run('setStatus(views.get("a1"), { state: "done", message: "Finished" })');
+    assert.equal(await app.run('views.get("a1").pane.task'), undefined);
+    console.log('ok stopped agents come back with their conversations after a crash and a close, and go on only after a click');
+
+    // ---- a restart of the whole app, which one agent asks for while another waits for an answer ----
+    const screenOf = (id) => app.run(`(() => { const b = views.get("${id}").term.buffer.active; return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join("").replace(/\\s+/g, " "); })()`);
+    const told = (id, words) => until(async () => (await screenOf(id)).includes(words) && /SENT\s*>\s*$/.test(await screenOf(id)), `${id} is told: ${words}`);
+    const waits = () => app.run('(() => { const box = document.getElementById("restarting"); return box.hidden ? "" : [...box.children].filter((c) => !c.hidden).map((c) => c.textContent).join("|"); })()');
+    await until(async () => (await screenOf('a1')).includes('READY claude'), 'Claude started again', 30000);
+    await app.run(`setStatus(views.get("a1"), Lib.claudeStatus({ hook_event_name: "UserPromptSubmit", prompt: "Paint it red" })); views.get("${third}").pane.sessionId = "${paint}"; setStatus(views.get("${third}"), { state: "needs", message: "Approval requested" })`);
+    const [url, token] = JSON.parse(fs.readFileSync(path.join(data, 'address.json'), 'utf8'));
+    assert.equal((await fetch(url, { method: 'POST' })).status, 403);
+    assert.equal(await waits(), '', 'a request without the token does nothing');
+    const answer = await fetch(url, { method: 'POST', headers: { 'X-Cmux-Token': token, 'X-Cmux-Pane': 'a1' } });
+    assert.equal(`${answer.status} ${await answer.text()}`, `202 ${await app.run('Lib.NOTES.wrapUp')}\n`);
+    await told('a1', 'end your turn');
+    assert.equal(await waits(), 'cmux restarts when these agents have ended their turn: Claude in web shop|Cancel');
+    await shot('restart');
+    await app.run('document.querySelector("#restarting button:last-child").click()');
+    await told('a1', 'was cancelled');
+    assert.equal(await waits(), '');
+    // Once more with the button. After the longest wait the user may restart without waiting, and here the agent ends its turn after all.
+    await app.run('patience = 0; document.getElementById("restart-button").click()');
+    await until(async () => (await waits()) === 'Still working: Claude in web shop. Restart anyway?|Restart anyway|Cancel', 'the offer to restart without waiting');
+    assert.doesNotMatch(await screenOf(third), /cmux/, 'nothing is typed into an agent that waits for an answer');
+    assert.deepEqual(app.errors, []);
+    from = started().length;
+    await app.run('setStatus(views.get("a1"), Lib.claudeStatus({ hook_event_name: "Stop", last_assistant_message: "Saved" }))');
+    app = await app.next();
+    assert.deepEqual(await runsOf(from, 2), [`claude --resume ${cart} ${goOn}`, `codex resume ${paint}`]);
+    assert.equal(await line('a1'), '');
+    assert.equal(await line(third), 'Codex was stopped while it waited for you. Continue?|Continue|Not now');
+    await until(() => !/"go":true/.test(JSON.stringify(stored())), 'the mark used up');
+    console.log('ok a restart tells the agents that work, waits for them, and only they go on by themselves');
+    assert.deepEqual(app.errors, []);
+    await inPane('READY');
+    await app.run('views.forEach((v) => (v.running = false))');
     await app.close();
     console.log('PASS');
   } catch (err) {
+    process.exitCode = 1; // First, because a question to an app that is gone gets no answer, and the test then ends here.
     console.error(err, app.errors, app.log());
     console.error(await app.screen().catch(() => ''));
     if (process.env.CMUX_SHOTS) await shot('fail').catch(() => {});
     await app.close().catch(() => {});
-    process.exitCode = 1;
   }
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 })();

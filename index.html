@@ -20,11 +20,13 @@
       <button id="tree-button" title="What every agent is working on, by project and branch (Ctrl+Shift+P)" aria-pressed="false" aria-controls="tree"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v13h5M5 10h5M14 4h6M14 10h6M14 17h6" /></svg>Tasks<span class="counts"></span></button>
       <button id="overview" title="Every terminal at once (Ctrl+Shift+A)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z" /></svg>All terminals</button>
       <button id="next-unread" title="Go to the next agent that finished or needs an answer (Ctrl+Shift+U)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" /></svg>Next waiting agent</button>
+      <button id="continue-all" title="Ask the agents that were stopped at their work to go on with it" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>Continue all</button>
       <button id="usage-button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a9 9 0 1 1 14 0M12 13l4-4" /></svg>Usage<span class="rings"></span></button>
       <div class="pair">
         <button id="skills-button" title="The skills that all three agents share" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" /></svg>Skills</button>
         <button id="help-button" title="How this app works" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01" /></svg>Help</button>
       </div>
+      <button id="restart-button" title="Restart cmux. Agents end their turn first, come back with their conversations and go on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5" /></svg>Restart</button>
       <button id="full-access"></button>
     </nav>
     <aside id="tree" aria-label="Tasks of every project" hidden>
@@ -44,6 +46,7 @@
     </aside>
     <main id="stage"></main>
     <aside id="strip" aria-label="Other terminals" hidden></aside>
+    <div id="restarting" role="status" hidden><span></span><button>Restart anyway</button><button>Cancel</button></div>
     <dialog id="projects" aria-label="Open a project" closedby="any"></dialog>
     <dialog id="new-project" aria-label="New project" closedby="any"></dialog>
     <dialog id="copy" aria-label="A copy of a project" closedby="any"></dialog>
@@ -62,9 +65,11 @@
         <li><b>All terminals.</b> Shows every running terminal of every project at once, with what each agent is doing. Click one to zoom in. The other projects stay in a strip on the right.</li>
         <li><b>Waiting agents.</b> A pane turns blue when its agent finishes or needs an answer. <b>Next waiting agent</b> jumps to it.</li>
         <li><b>Ended agents.</b> When an agent ends, a line at the bottom of its pane says so. <b>Start again</b> brings it back with its conversation.</li>
+        <li><b>Closing and opening again.</b> Every terminal comes back in its place, and each agent with its conversation. An agent that was working, or waited for your answer, asks at the bottom of its pane whether to go on. <b>Continue</b> tells it to, and <b>Continue all</b> in the sidebar tells all of them. A plain terminal starts anew in its folder.</li>
+        <li><b>Restart.</b> Closes this app and opens it again. The agents that work are told to end their turn first, and a line at the bottom shows who it waits for. After two minutes you can restart without waiting. Afterwards those agents go on by themselves. An agent that asked you something shows its line with <b>Continue</b>. You can also ask an agent to restart cmux.</li>
         <li><b>Usage.</b> The three circles show how much of your Claude, Codex and Gemini plans is used up, from left to right. A circle shows the fuller of the session and the week. Click for both, with what is left and when each starts again.</li>
         <li><b>Model.</b> Claude starts on Opus 5.6, Codex on GPT-6.3-Astra and Gemini on Neon at its highest level. The list in an agent's title bar switches the model, and marks the newest one. No command to type.</li>
-        <li><b>3D model.</b> The 3D button in a terminal's title bar opens the project's newest CAD model next to it, and a second click closes it. Drag to turn it.</li>
+        <li><b>3D and artifacts.</b> The 3D button in every terminal's title bar opens what its agent made next to it, and a second click closes it. One tab has the 3D models, the other the web pages, pictures, PDFs and Claude's artifacts. The arrows go to the older and the newer one. <b>Open</b> shows it on the whole screen, and <b>Close</b> or Esc goes back. Type below what should change, press Enter, and the agent of that terminal does it. The button turns blue when Claude made something new. A file name in a terminal is a link to the same pane. Drag a model to turn it.</li>
         <li><b>Skills.</b> Every skill saved in Claude also works in Codex and Antigravity, in every project. <b>Skills</b> lists them with what each does. Click one to use it.</li>
         <li><b>Speak.</b> Opens a box in the pane and turns the microphone on. Say your prompt. The words appear while you speak and are tidied at each pause. They are written on this computer, so no sound leaves it. Check them and press Enter. The round microphone button stops and starts the listening.</li>
         <li><b>Full access.</b> Lets agents act without asking you first. It is off until you turn it on.</li>

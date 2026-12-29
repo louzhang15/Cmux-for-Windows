@@ -25,8 +25,8 @@ const AGENTS = {
     commands: ['claude'],
     install: 'npm install -g @anthropic-ai/claude-code',
     // --resume without an id opens Claude's own list of the folder's sessions.
-    args: ({ sessionId, resume, model }) =>
-      `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : resume ? ' --resume' : ''}${withModel('--model', model)}`,
+    args: ({ sessionId, resume, model, goOn }) =>
+      `--settings '${quote(hooksFile())}'${sessionId ? ` --resume ${sessionId}` : resume ? ' --resume' : ''}${withModel('--model', model)}${goOn}`,
     fullAccess: '--dangerously-skip-permissions',
     // Codex and Antigravity open their own sign-in screen. Claude only prints "Not logged in" in small type.
     signedIn: 'auth status',
@@ -38,8 +38,8 @@ const AGENTS = {
     install: 'npm install -g @openai/codex',
     // Codex only notifies unfocused terminals by default. This app decides that itself.
     // "resume --last" goes on with the folder's newest session, for a pane that restarts with another model.
-    args: ({ sessionId, resume, cont, model }) =>
-      `${sessionId ? `resume ${sessionId} ` : cont ? 'resume --last ' : resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always${withModel('-m', model)}`,
+    args: ({ sessionId, resume, cont, model, goOn }) =>
+      `${sessionId ? `resume ${sessionId} ` : cont ? 'resume --last ' : resume ? 'resume ' : ''}-c tui.notifications=true -c tui.notification_method=osc9 -c tui.notification_condition=always${withModel('-m', model)}${goOn}`,
     fullAccess: '--dangerously-bypass-approvals-and-sandbox',
   },
   gemini: {
@@ -51,8 +51,8 @@ const AGENTS = {
     // shortcut: agy 1.6.4 starts with these flags, but nothing past its first-run setup was run, because that consent is the user's. Check it once they have.
     // shortcut: -c and --model are agy's flags, the retired `gemini` command gets them too.
     // A session picked in the progress tree is opened by its id.
-    args: ({ sessionId, resume, cont, model }) =>
-      [sessionId ? `--conversation ${sessionId}` : cont ? '-c' : resume && "-i '/resume'", withModel('--model', model).trim()].filter(Boolean).join(' '),
+    args: ({ sessionId, resume, cont, model, goOn }) =>
+      [sessionId ? `--conversation ${sessionId}${goOn && ` -i${goOn}`}` : cont ? '-c' : resume && "-i '/resume'", withModel('--model', model).trim()].filter(Boolean).join(' '),
     fullAccess: "$(if ($c.Name -like 'gemini*') { '--approval-mode=yolo' } else { '--dangerously-skip-permissions' })",
   },
 };
@@ -60,6 +60,7 @@ const AGENTS = {
 const HIGH_WATER = 1_000_000;
 const token = crypto.randomUUID();
 const ptys = new Map();
+const alive = new Set(); // every pty whose program has not ended yet, also of panes that were closed or started again
 let win;
 let hookPort;
 let quitting = false;
@@ -68,12 +69,18 @@ const quote = (s) => s.replaceAll("'", "''");
 const withModel = (flag, model) => (model ? ` ${flag} '${quote(model)}'` : '');
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const hooksFile = () => path.join(app.getPath('userData'), 'claude-hooks.json');
-const send = (channel, ...args) => win && !win.isDestroyed() && win.webContents.send(channel, ...args);
+// Nothing more once the app quits: what an agent reports while it is stopped must not pass for the end of its work.
+const send = (channel, ...args) => !quitting && win && !win.isDestroyed() && win.webContents.send(channel, ...args);
 
 // Claude Code posts its own events here, so its status is reported and never guessed.
 function startHookServer() {
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.headers['x-cmux-token'] !== token) return res.writeHead(403).end();
+    // An agent asks for a restart of this app. It is at work itself, so it gets its answer at once and the window waits for it.
+    if (req.url === '/restart') {
+      send('restart', req.headers['x-cmux-pane']);
+      return res.writeHead(202, { 'Content-Type': 'text/plain' }).end(`${Lib.NOTES.wrapUp}\n`);
+    }
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -89,6 +96,7 @@ function startHookServer() {
           message: e.message,
           prompt: e.prompt?.slice(0, 200),
           last_assistant_message: e.last_assistant_message?.slice(0, 200),
+          made: models.madeWork(e),
         });
       } catch (err) {
         console.error('Bad hook payload', err.message);
@@ -146,7 +154,7 @@ function hasClaudeSession(id) {
   }
 }
 
-function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd, cols, rows }) {
+function spawnPane({ id, agent, sessionId, resume, cont, model, goOn, fullAccess, cwd, cols, rows }) {
   if (ptys.has(id)) return;
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
@@ -167,17 +175,18 @@ function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd,
   }
   // PowerShell opens a folder with [ or ] in its name somewhere else, and a profile can change the folder. So the first command goes there.
   const there = `Set-Location -LiteralPath '${quote(cwd)}'`;
-  const script = agent ? `${there}; ${agentScript(agent, fullAccess === true, { sessionId, resume: resume === true, cont: cont === true, model })}` : there;
+  const script = agent ? `${there}; ${agentScript(agent, fullAccess === true, { sessionId, resume: resume === true, cont: cont === true, model, goOn: sessionId && goOn === true ? ` '${Lib.NOTES.goOn}'` : '' })}` : there;
   const args = ['-NoLogo', '-NoExit', '-Command', script];
   const p = pty.spawn('powershell.exe', args, {
     name: 'xterm-256color',
     cols,
     rows,
     cwd,
-    env: { ...process.env, COLORTERM: 'truecolor', CMUX_PANE: id, CMUX_TOKEN: token },
+    env: { ...process.env, COLORTERM: 'truecolor', CMUX_PANE: id, CMUX_TOKEN: token, CMUX_RESTART_URL: `http://127.0.0.1:${hookPort}/restart` },
   });
   const pane = { pty: p, buffer: '', timer: null, unread: 0 };
   ptys.set(id, pane);
+  alive.add(p);
 
   const flush = () => {
     pane.timer = null;
@@ -192,6 +201,7 @@ function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd,
     pane.timer ??= setTimeout(flush, 8);
   });
   p.onExit(() => {
+    alive.delete(p);
     clearTimeout(pane.timer);
     if (pane.dead) return;
     if (pane.buffer) flush();
@@ -241,7 +251,15 @@ function saveState(state, tries = 5) {
     else dialog.showMessageBox(win, { type: 'warning', message: 'The open projects and terminals could not be saved.', detail: err.message });
   }
 }
-ipcMain.on('save', (_e, state) => saveState(state));
+let frozen = 0; // no saving before this time
+ipcMain.on('save', (_e, state) => Date.now() < frozen || saveState(state));
+// The window has saved who goes on afterwards. The new app starts with the same arguments, once this one has ended.
+ipcMain.on('restart', () => {
+  frozen = Infinity;
+  quitting = true;
+  app.relaunch();
+  quit();
+});
 ipcMain.handle('pick-folder', async (_e, title = 'Folder for the workspace') => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title });
   return r.filePaths[0];
@@ -323,7 +341,7 @@ ipcMain.handle('speech', () => {
   return own;
 });
 ipcMain.handle('speech:transcribe', (_e, samples, draft) => speech.transcribe(samples, speechStatus, draft === true));
-ipcMain.handle('models:list', (_e, cwd) => models.listModels(cwd));
+ipcMain.handle('works', (_e, cwd, made, pick) => models.listWorks(cwd, made, pick));
 // Each model as {id, name}, with preferred on the one a pane without a choice starts on.
 ipcMain.handle('agent-models', async (_e, agent) => {
   const list = await agentModels(agent, os.homedir());
@@ -335,13 +353,12 @@ const usualModel = async (agent) =>
   defaultModel(agent, await Promise.race([agentModels(agent, os.homedir()), new Promise((r) => setTimeout(r, 6000, []))]))?.id;
 ipcMain.handle('usage', usage);
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));
-ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
 // Finding the usual model takes time. A pane that was closed or started again meanwhile must not start this one's agent.
 const starts = new Map(); // pane id -> its newest start
 ipcMain.handle('pty:spawn', async (_e, opts) => {
   starts.set(opts.id, opts);
   const model = opts.model || (opts.agent ? await usualModel(opts.agent) : undefined);
-  if (starts.get(opts.id) !== opts) return;
+  if (quitting || starts.get(opts.id) !== opts) return; // A pane that starts after quit() has stopped the others would keep the app from ending.
   starts.delete(opts.id);
   spawnPane({ ...opts, model });
 });
@@ -397,6 +414,10 @@ function createWindow() {
   session.defaultSession.setPermissionRequestHandler((contents, permission, done, details) =>
     done(contents === win.webContents ? permission !== 'media' || details.mediaTypes?.join() === 'audio' : mayPage(permission)));
   session.defaultSession.setPermissionCheckHandler((contents, permission) => contents === win.webContents || mayPage(permission));
+  // Electron lets a page that is a file read every other file on this computer. A page that an agent wrote gets what a normal browser gives it: its own pictures, styles and scripts.
+  const parts = ['mainFrame', 'stylesheet', 'script', 'image', 'font', 'media'];
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*'] }, ({ webContents, resourceType }, answer) =>
+    answer({ cancel: webContents !== win.webContents && !parts.includes(resourceType) }));
   win.loadFile('index.html');
   win.on('focus', () => win.flashFrame(false));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -410,12 +431,18 @@ function createWindow() {
     prefs.contextIsolation = true;
     prefs.sandbox = true;
   });
+  // Esc leaves the whole screen, also while a page or a 3D model in it has the keyboard.
+  const escape = (_e, input) => input.type === 'keyDown' && input.key === 'Escape' && send('escape');
+  win.webContents.on('before-input-event', escape);
   win.webContents.on('did-attach-webview', (_e, guest) => {
+    guest.on('before-input-event', escape);
     guest.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//i.test(url)) guest.loadURL(url);
       return { action: 'deny' };
     });
   });
+  // Windows shuts down and may stop the agents before this window. What was saved until now says who was working. A shutdown that is cancelled lets saving go on.
+  win.on('query-session-end', () => (frozen = Date.now() + 30000));
   win.on('close', async (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -424,7 +451,7 @@ function createWindow() {
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning',
         message: `${busy} agent${busy > 1 ? 's are' : ' is'} still working.`,
-        detail: 'Closing the window stops them.',
+        detail: 'Closing the window stops them. When you open it again, each one comes back with its conversation and asks whether to continue.',
         buttons: ['Close and stop them', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
@@ -436,13 +463,17 @@ function createWindow() {
   });
 }
 
-// Stops every pane first. node-pty needs a moment to end the process tree of each one,
-// and an app that quits with a pane still running can crash or hang on its way out.
+// Stops every pane first, and waits until each has ended, for at most 8 seconds.
+// An app that quits with a pane still running can crash or hang on its way out.
 function quit() {
-  const wait = ptys.size ? 600 : 0;
   for (const id of [...ptys.keys()]) killPane(id);
   speech.stop();
-  setTimeout(() => app.quit(), wait);
+  const end = Date.now() + 8000;
+  const wait = setInterval(() => {
+    if (alive.size && Date.now() < end) return;
+    clearInterval(wait);
+    app.quit();
+  }, 50);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

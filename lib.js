@@ -230,6 +230,20 @@ const Lib = {
     return [...parents].sort((a, b) => count(b) - count(a))[0];
   },
 
+  // What this app itself says to an agent. Each is one line of less than 200 letters, as long as a hook reports, and goOn is part of a command line.
+  NOTES: {
+    goOn: 'cmux was closed and opened again. Go on where you left off.',
+    wrapUp: 'cmux restarts in a moment. Finish the step you are on, save your work and end your turn. After the restart you are asked to go on.',
+    stay: 'The restart of cmux was cancelled. Go on where you left off.',
+  },
+
+  // What a pane keeps about its agent's work, so that the next start knows who was stopped at it: {state, text}, or undefined for no work.
+  // message comes with a new prompt. A question of the agent keeps the prompt it is about, and so do this app's own notes.
+  task(state, message, before) {
+    if (state !== 'working' && state !== 'needs') return undefined;
+    return { state, text: (state === 'working' && !Object.values(Lib.NOTES).includes(message) && message) || before?.text || '' };
+  },
+
   noticeState(message) {
     return /^(approval requested|codex wants|questions? requested|plan mode prompt|waiting for)/i.test(message) ? 'needs' : 'done';
   },
@@ -348,8 +362,16 @@ const Lib = {
     return best;
   },
 
-  // A path without spaces that ends in a 3D model type.
-  MODEL_PATH: /(?:[A-Za-z]:)?[^\s"'`<>|*?()\[\]]+\.(?:stl|3mf|step|stp|obj|glb|gltf)\b/gi,
+  // Finds the paths in a line of text that end in a type the 3D and artifacts pane can show. A web address is none.
+  // Only the project's own folder may have spaces in it.
+  workPaths(folder) {
+    const own = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const name = '[^\\s"\'`<>|*?()\\[\\]]';
+    return new RegExp(`(?<!${name})(?:${own}[\\\\/]|(?!\\w{2,}:)(?:[a-z]:)?)${name}+\\.(?:stl|3mf|step|stp|obj|glb|gltf|html?|svg|png|jpe?g|gif|webp|pdf)\\b`, 'gi');
+  },
+
+  // The address of an artifact on claude.ai.
+  ARTIFACT: /https:\/\/claude\.ai\/(?:[\w-]+\/)*artifacts?\/[\w-]+/,
 
   parseUrl(text) {
     const t = text.trim();

@@ -1,5 +1,5 @@
 const AGENTS = ['claude', 'codex', 'gemini'];
-const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser', model: '3D model' };
+const LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', browser: 'Browser', model: '3D and artifacts' };
 const STATES = { working: 'Working', needs: 'Needs you', done: 'Finished' };
 const stage = document.getElementById('stage');
 const views = new Map(); // pane id -> {pane, ws, el, term, fit, state, message, unread, ...}
@@ -142,9 +142,10 @@ const filesLeft = (copy) => `${copy.files.length} changed file${copy.files.lengt
 
 // Types a prompt into an agent's terminal and sends it.
 function ask(v, prompt) {
+  const { state } = v;
   v.term.paste(prompt);
-  // After the pasted words have arrived, so the agent reads Enter as "send".
-  setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
+  // After the pasted words have arrived, so the agent reads Enter as "send". A question that came up meanwhile must not get this Enter as its answer.
+  setTimeout(() => views.get(v.pane.id) === v && (v.state !== 'needs' || state === 'needs') && v.term.input('\r', true), 200);
 }
 
 // What an agent changed in its copy of a project, and the buttons that bring it into the project or delete it.
@@ -607,10 +608,114 @@ async function newProject() {
 function ended(v, text) {
   v.running = false;
   setStatus(v, { state: null, message: '' });
+  lineUnder(v, text, el('button', { textContent: 'Start again', onclick: () => restart(v, !!v.pane.used) }));
+}
+function lineUnder(v, text, ...buttons) {
   v.body.querySelector('.ended')?.remove();
-  const bar = el('div', { className: 'ended' }, el('span', { textContent: text }), el('button', { textContent: 'Start again', onclick: () => restart(v, !!v.pane.used) }));
+  const words = el('span', { textContent: text, title: text });
+  const bar = el('div', { className: 'ended' }, words, ...buttons);
   bar.setAttribute('role', 'status');
   v.body.append(bar);
+  return words;
+}
+
+// An agent that was stopped at its work, by closing the window or by a crash, goes on with it only when the user says so.
+const goOn = new Set(); // ids of the panes whose agent is asked to go on at its next start
+function askToContinue(v) {
+  const { pane } = v;
+  const { state, text } = pane.task;
+  v.asks = () => {
+    v.asks = null;
+    delete pane.task;
+    v.body.querySelector('.ended')?.remove();
+    save();
+    renderSidebar();
+  };
+  // Without the session's id it is not certain that this conversation is the one that was stopped, so nothing is sent to it.
+  const known = !!pane.sessionId;
+  const words = (task) => `${agentName(v)} was stopped while it ${state === 'needs' ? 'waited for you' : 'was working'}${task ? `: ${task}` : ''}. ${known ? 'Continue?' : 'Ask it to go on in its conversation.'}`;
+  const go = el('button', { textContent: 'Continue', onclick: () => {
+    if (isBusy(v) && !confirm(`${who(v)} is ${doing(v)}. Stop it and go on with its earlier work?`)) return;
+    goOn.add(pane.id);
+    restart(v, true);
+  } });
+  const line = lineUnder(v, words(text), ...(known ? [go] : []), el('button', { textContent: known ? 'Not now' : 'OK', onclick: () => {
+    v.asks();
+    v.term.focus();
+  } }));
+  // Codex and Antigravity do not report their prompts. Their records name the session.
+  if (!text && known) readProgress().then(() => (line.textContent = line.title = words(progress.find((s) => s.id === pane.sessionId)?.title)));
+}
+// The panes that ask, and those of projects that were not on screen yet.
+const stopped = () => workspaces.flatMap((ws) => Lib.leaves(ws.tree).filter((pane) => {
+  const v = views.get(pane.id);
+  return pane.task && pane.sessionId && AGENTS.includes(pane.kind) && (!v || (v.asks && !isBusy(v)));
+}).map((pane) => ({ ws, pane })));
+function continueAll() {
+  stopped().forEach(({ pane }) => goOn.add(pane.id));
+  startGoing();
+}
+// Starts the panes in goOn, also those of projects that are not on screen, and comes back to the current one.
+function startGoing() {
+  const was = active;
+  const { focus } = was;
+  for (const ws of workspaces) {
+    for (const pane of Lib.leaves(ws.tree)) {
+      if (!goOn.has(pane.id)) continue;
+      if (!shown().includes(ws)) showWorkspace(ws); // starts its terminals, if this is the first time it shows
+      if (goOn.has(pane.id)) restart(views.get(pane.id), true);
+    }
+  }
+  was.focus = focus;
+  showWorkspace(was);
+}
+
+// Restarts the whole app. Every agent at work is told to end its turn first, and goes on by itself afterwards, because the restart was asked for.
+// asker is the pane whose agent asked for it, if one did.
+let patience = 120000; // after this long the user is offered to restart without waiting
+let leaving = null; // the timer of a restart that waits
+function restartApp(asker) {
+  if (leaving) return;
+  const line = document.getElementById('restarting');
+  const [words, now, cancel] = line.children;
+  const start = Date.now();
+  const told = new Map(); // the view of each agent that was told -> its task
+  const still = (v) => views.get(v.pane.id) === v && isAgent(v) && v.state !== 'needs'; // An agent that asks something needs its answer first.
+  const stop = () => {
+    clearInterval(leaving);
+    leaving = null;
+    line.hidden = true;
+  };
+  const go = () => {
+    stop();
+    for (const [v, task] of told) if (still(v)) v.pane.task = { ...task, go: true };
+    saveNow();
+    cmux.restart();
+  };
+  const check = () => {
+    const busy = [...views.values()].filter((v) => isAgent(v) && v.state === 'working');
+    if (!busy.length) return go();
+    for (const v of busy) {
+      if (told.has(v)) continue;
+      told.set(v, v.pane.task);
+      ask(v, Lib.NOTES.wrapUp);
+    }
+    const late = Date.now() - start > patience;
+    const names = busy.map((v) => `${who(v)} in ${projectName(v)}`).join(', ');
+    const text = late ? `Still working: ${names}. Restart anyway?` : `cmux restarts when these agents have ended their turn: ${names}`;
+    if (words.textContent !== text) words.textContent = text; // It is read aloud when it changes.
+    now.hidden = !late;
+    line.hidden = false;
+  };
+  now.onclick = go;
+  cancel.onclick = () => {
+    stop();
+    for (const v of told.keys()) if (still(v)) ask(v, Lib.NOTES.stay);
+  };
+  const v = views.get(asker);
+  if (v && isAgent(v) && !isBusy(v)) setStatus(v, { state: 'working' }); // It is running the command that asked.
+  leaving = setInterval(check, 1000);
+  check();
 }
 
 function restart(v, cont) {
@@ -635,6 +740,8 @@ function moveTerminal(v, folder) {
   delete pane.sessionId;
   delete pane.resume;
   delete pane.used;
+  delete pane.made;
+  delete pane.task;
   restart(v, false);
 }
 
@@ -753,6 +860,11 @@ function renderSidebar() {
     }));
   renderCounts();
   document.getElementById('next-unread').disabled = !waiting().length;
+  // One agent on screen has its own button.
+  const left = stopped();
+  const all = document.getElementById('continue-all');
+  all.hidden = left.length < 2 && !left.some(({ pane }) => !views.has(pane.id));
+  all.lastChild.textContent = left.length > 1 ? `Continue all ${left.length} agents` : 'Continue 1 agent';
   renderRecent();
   renderTree(); // Every change of a pane's state comes through here, and so does refreshWorkspaces every 15 seconds, which keeps the ages right.
 }
@@ -1178,8 +1290,8 @@ function layout() {
   for (const [id, v] of views) {
     v.el.classList.toggle('hidden', !inMain.has(id) && !small.includes(v));
     press(v.el.querySelector('.fill'), solo, solo ? 'Show all open projects side by side (Ctrl+Shift+F)' : 'Fill the window with this project (Ctrl+Shift+F)');
-    const model = Lib.leaves(v.ws.tree).some((p) => p.kind === 'model');
-    press(v.el.querySelector('.cad'), model, model ? 'Close the 3D model of this project' : 'Show the 3D model of this project');
+    const model = !!modelOf(v);
+    press(v.el.querySelector('.cad'), model, `${model ? 'Close' : 'Show'} the 3D models and artifacts of this terminal`);
   }
   save();
 }
@@ -1311,6 +1423,14 @@ function setStatus(v, { state, message, alert }) {
   if (message !== undefined) v.message = message.split('\n')[0].slice(0, 200);
   if (state === 'working' || state === 'needs') v.since ??= Date.now(); // an answer to a question goes on with the same task
   else delete v.since;
+  // The pane stops asking about its last work once its agent has new work. Claude reports that. Codex and Antigravity report only the end of a turn.
+  if (v.asks && (alert || (state && v.pane.kind === 'claude'))) v.asks();
+  const { task } = v.pane;
+  const now = v.asks ? task : Lib.task(state, message && v.message, task);
+  if (now?.state !== task?.state || now?.text !== task?.text) {
+    v.pane.task = now;
+    saveNow(); // At once, because a crash or a shutdown gives no time for it.
+  }
   const seen = document.hasFocus() && v === focusedView();
   if (alert && !seen) {
     v.unread = true;
@@ -1398,7 +1518,7 @@ function destroyView(v) {
   clearTimeout(v.fitTimer);
   clearTimeout(v.quietTimer);
   clearInterval(v.blankTimer);
-  clearInterval(v.poll);
+  clearTimeout(v.poll);
   if (v.onMessage) removeEventListener('message', v.onMessage);
   if (v.term) {
     cmux.kill(v.pane.id);
@@ -1419,7 +1539,7 @@ function chooser(v) {
   const start = async (choice) => {
     if (starting || v.pane.kind !== 'choose') return; // A second key press while the first choice is starting.
     const [kind, resume] = choice.split(':');
-    // A new copy has no earlier sessions, and a web page or a 3D model needs none.
+    // A new copy has no earlier sessions, and a web page, a 3D model or an artifact needs none.
     if (where && [...AGENTS, 'shell'].includes(kind) && !(resume && where.fresh?.())) {
       starting = true;
       problem.textContent = where.fresh?.() ? 'Making the copy' : '';
@@ -1459,10 +1579,21 @@ function chooser(v) {
   v.body.append(box);
 }
 
+// A web page in a pane. The title bar says why a page did not open.
+function webPage(v) {
+  const web = document.createElement('webview');
+  const status = v.el.querySelector('.status');
+  web.addEventListener('did-fail-load', (e) => {
+    if (e.isMainFrame && e.errorCode !== -3) status.textContent = Lib.pageError(e.errorDescription, e.validatedURL);
+  });
+  web.addEventListener('did-start-loading', () => (status.textContent = ''));
+  return web;
+}
+
 function browser(v) {
   const input = el('input', { type: 'text', placeholder: 'Address or search', value: v.pane.url || '' });
   input.setAttribute('aria-label', 'Address');
-  const web = document.createElement('webview');
+  const web = webPage(v);
   const nav = (text, label, fn) => {
     const b = el('button', { type: 'button', textContent: text, title: label, onclick: fn });
     b.setAttribute('aria-label', label);
@@ -1484,85 +1615,186 @@ function browser(v) {
   };
   web.addEventListener('did-navigate', moved);
   web.addEventListener('did-navigate-in-page', moved);
-  web.addEventListener('did-fail-load', (e) => {
-    if (e.isMainFrame && e.errorCode !== -3) v.el.querySelector('.status').textContent = Lib.pageError(e.errorDescription, e.validatedURL);
-  });
-  web.addEventListener('did-start-loading', () => (v.el.querySelector('.status').textContent = ''));
   if (v.pane.url) web.src = v.pane.url;
   v.body.append(el('div', { className: 'browser' }, form, web));
 }
 
-// Shows a 3D model of the project. With no file picked it follows the newest one, so it shows what an agent just made.
+// Shows what the agents made: 3D models on one tab, and on the other artifacts, which are web pages, pictures, PDFs and pages on claude.ai.
+// With nothing picked it follows the newest one, so it shows what the agent of its terminal just made. pane.of is that terminal.
 function model(v) {
-  const { pane } = v;
-  const folder = folderOf(v); // the copy that the agent beside it works in, if it has one
+  const { pane, ws } = v;
   const status = v.el.querySelector('.status');
-  const select = el('select', {});
-  select.setAttribute('aria-label', '3D model file');
-  const frame = el('iframe', { src: 'viewer.html', title: '3D model' });
-  let ready = false;
-  let shown = { file: '', changed: 0 }; // what the viewer was last given
-  const refresh = async () => {
-    const files = await cmux.models(folder);
-    if (document.activeElement !== select) {
-      const pinned = pane.file && !files.some((f) => f.file === pane.file) ? [{ file: pane.file, name: pane.file }] : [];
-      select.replaceChildren(
-        el('option', { value: '', textContent: files[0] ? `Newest: ${files[0].name}` : 'Newest model', selected: !pane.file }),
-        ...[...pinned, ...files].map((f) => el('option', { value: f.file, textContent: f.name, selected: f.file === pane.file })));
-    }
-    const file = pane.file || files[0]?.file;
-    if (!file) return (status.textContent = 'No 3D model files in this project yet');
-    const changed = pane.file ? await cmux.modelChanged(file) : files[0].changed;
-    if (!ready || (file === shown.file && changed === shown.changed)) return;
-    try {
-      const keepView = file === shown.file;
-      const { data, changed: at } = await cmux.readModel(file);
-      shown = { file, changed: at };
-      frame.contentWindow.postMessage({ name: file, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), keepView }, '*');
-    } catch (err) {
-      status.textContent = err.message;
-    }
-  };
-  select.onchange = () => {
-    if (select.value) pane.file = select.value;
+  const frame = el('iframe', { title: '3D model', hidden: true });
+  const web = webPage(v);
+  web.hidden = true;
+  let ready = false; // the 3D viewer has started
+  let loaded = false; // the web view can reload its page
+  let files = [];
+  let newest; // what the pane follows
+  let shown = {}; // the work on screen
+  let held = ''; // the work that someone is writing a change for. It stays on screen meanwhile.
+  // The terminal this pane belongs to can be moved to another project, and this pane goes with it.
+  const folder = () => folderOf(views.get(pane.of) || v);
+  const agent = () => [views.get(pane.of), ...views.values()].find((o) => o && o.ws === ws && isAgent(o));
+  const pick = (file) => {
+    if (file && file !== newest?.file) pane.file = file;
     else delete pane.file;
+    held = '';
     save();
-    select.blur();
-    refresh();
+    v.refresh();
   };
+  const button = (text, title, onclick) => {
+    const b = el('button', { type: 'button', textContent: text, title, onclick });
+    b.setAttribute('aria-label', title);
+    return b;
+  };
+  const tabs = { model: '3D', page: 'Artifacts' };
+  const tab = (kind) => el('button', { type: 'button', onclick: () => {
+    pane.tab = kind;
+    pick();
+  } });
+  const tabButtons = { model: tab('model'), page: tab('page') };
+  const inTab = () => files.filter((f) => f.kind === (pane.tab || shown.kind));
+  const step = (by) => () => pick(inTab()[inTab().findIndex((f) => f.file === shown.file) + by]?.file);
+  const older = button('\u2190', 'Older', step(1));
+  const newer = button('\u2192', 'Newer', step(-1));
+  const select = el('select', { onchange: () => {
+    pick(select.value);
+    select.blur();
+  } });
+  select.setAttribute('aria-label', 'What to show');
+  const open = button('Open', 'Show it on the whole screen', () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()));
+  const wish = el('input', { type: 'text', oninput: () => (held = wish.value ? shown.file : '') });
+  const send = el('button', { className: 'send' });
+  const change = el('form', { className: 'change', onsubmit: (e) => {
+    e.preventDefault();
+    const o = agent();
+    const words = wish.value.trim();
+    if (!o || !words || !shown.file) return;
+    // Enter would answer the question on its screen.
+    if (o.state === 'needs') return (status.textContent = `${who(o)} waits for your answer first`);
+    ask(o, `In ${shown.file}: ${words}`);
+    wish.value = held = '';
+    status.textContent = `Sent to ${who(o)}`;
+  } }, wish, send);
+  const box = el('div', { className: 'model' },
+    el('div', { className: 'tools' }, tabButtons.model, tabButtons.page, older, newer, select, open),
+    frame, web, change);
+  box.onfullscreenchange = () => {
+    const full = document.fullscreenElement === box;
+    open.textContent = full ? 'Close' : 'Open';
+    open.title = full ? 'Back to cmux (Esc)' : 'Show it on the whole screen';
+    open.setAttribute('aria-label', open.title);
+  };
+
+  const show = async (work) => {
+    if (work.file === shown.file && work.changed === shown.changed) return;
+    const again = work.file === shown.file;
+    frame.hidden = work.kind !== 'model';
+    web.hidden = !frame.hidden;
+    if (work.kind === 'page') {
+      shown = work;
+      if (again && loaded) web.reload(); // keeps the place on the page
+      else web.src = work.url;
+    } else if (!frame.hasAttribute('src')) frame.src = 'viewer.html'; // It says when it is ready.
+    else if (ready) {
+      const { data, changed } = await cmux.readModel(work.file);
+      shown = { ...work, changed };
+      frame.contentWindow.postMessage({ name: work.file, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), keepView: again }, '*');
+    }
+  };
+  v.refresh = async () => {
+    const wanted = pane.file || held || '';
+    const at = folder();
+    const made = [...views.values()].filter((o) => o.ws === ws && o.pane.made && folderOf(o) === at).flatMap((o) => o.pane.made.map((m) => ({ ...m, by: o.pane.id })));
+    try {
+      const found = await cmux.works(at, made.sort((a, b) => b.at - a.at), wanted);
+      if (views.get(pane.id) !== v || wanted !== (pane.file || held || '')) return; // Something else was picked meanwhile.
+      files = found.files;
+      if (pane.file && found.picked) pane.file = found.picked.file;
+      if (pane.tab && found.picked) pane.tab = found.picked.kind; // a link in the terminal can open the other tab
+      // Another terminal's work is listed, and followed only when there is nothing else.
+      const inKind = files.filter((f) => !pane.tab || f.kind === pane.tab);
+      newest = inKind.find((f) => !pane.of || !f.by || f.by === pane.of) || inKind[0];
+      const work = wanted ? found.picked : newest;
+      const kind = work?.kind || pane.tab || shown.kind;
+      for (const [k, b] of Object.entries(tabButtons)) {
+        b.textContent = `${tabs[k]} ${files.filter((f) => f.kind === k).length}`;
+        b.setAttribute('aria-pressed', k === kind);
+      }
+      const list = files.filter((f) => f.kind === kind);
+      const place = list.findIndex((f) => f.file === work?.file);
+      older.disabled = place < 0 || place === list.length - 1;
+      newer.disabled = place < 1;
+      if (document.activeElement !== select) {
+        select.replaceChildren(
+          el('option', { value: '', textContent: newest ? `Newest: ${newest.name}` : 'Nothing yet', selected: !pane.file }),
+          ...(pane.file && !work ? [el('option', { value: pane.file, textContent: pane.file, selected: true })] : []),
+          ...list.map((f) => el('option', { value: f.file, textContent: `${f.name}, ${Lib.since(f.changed)}`, selected: f.file === pane.file })));
+      }
+      const o = agent();
+      change.hidden = !o || !work;
+      if (!change.hidden) {
+        wish.placeholder = `What should change in ${work.name}?`;
+        wish.setAttribute('aria-label', wish.placeholder);
+        send.textContent = `Ask ${who(o)}`;
+      }
+      if (work) return await show(work);
+      frame.hidden = web.hidden = true;
+      shown = {};
+      status.textContent = pane.file ? `${pane.file} is gone` : kind === 'page' ? 'No web page, picture or PDF in this project yet' : kind ? 'No 3D model files in this project yet' : 'Nothing to show in this project yet';
+    } catch (err) {
+      status.textContent = reason(err);
+    }
+  };
+  web.addEventListener('dom-ready', () => (loaded = true));
   v.onMessage = (e) => {
     if (e.source !== frame.contentWindow) return;
     if (e.data.ready) {
       ready = true;
-      refresh();
+      v.refresh();
     } else if (e.data.model === shown.file) {
       const { error, triangles, size } = e.data;
       status.textContent = error || `${triangles.toLocaleString()} triangles, ${size.join(' \u00D7 ')}`;
     }
   };
   addEventListener('message', v.onMessage);
-  // shortcut: asks every 3 seconds instead of watching the folder, switch to fs.watch if this shows in CPU use.
-  v.poll = setInterval(() => v.el.classList.contains('hidden') || refresh(), 3000);
-  v.body.append(el('div', { className: 'model' }, select, frame));
-  refresh();
+  // shortcut: looks through the folder every 3 seconds instead of watching it, and less often when that takes long, as with thousands of pictures. Switch to fs.watch if this shows in CPU use.
+  const watch = async () => {
+    const from = performance.now();
+    if (!v.el.classList.contains('hidden')) await v.refresh();
+    if (views.get(pane.id) === v) v.poll = setTimeout(watch, Math.max(3000, 20 * (performance.now() - from)));
+  };
+  v.body.append(box);
+  watch();
 }
 
-// Opens a model file beside the pane whose output named it.
-// A wide pane gets the 3D model beside it. A narrow or high one gets it below, so the terminal keeps its width.
+// A wide pane gets the 3D models and artifacts beside it. A narrow or high one gets them below, so the terminal keeps its width.
 const modelSide = (v) => (v.el.clientWidth > v.el.clientHeight * 1.3 ? 'row' : 'col');
-// The 3D button: the project's model opens next to this terminal, and a second click closes it.
+// Each terminal has its own pane for what its agent makes.
+const modelOf = (v) => Lib.leaves(v.ws.tree).find((p) => p.kind === 'model' && p.of === v.pane.id);
+function openModel(v, file) {
+  const pane = { ...newPane(), kind: 'model', of: v.pane.id, cwd: v.pane.cwd, file };
+  v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), pane);
+  v.el.querySelector('.cad').classList.remove('new');
+  return pane;
+}
+// The 3D button: the pane opens next to this terminal, and a second click closes it.
 function toggleModel(v) {
-  const open = Lib.leaves(v.ws.tree).find((p) => p.kind === 'model');
+  const open = modelOf(v);
   if (open) closePane(open.id);
-  else v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), { ...newPane(), kind: 'model', cwd: v.pane.cwd });
+  else openModel(v);
   v.ws.focus = v.pane.id;
   showWorkspace(v.ws);
 }
-function openModel(v, text) {
-  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${folderOf(v)}\\${text}`;
-  const pane = { ...newPane(), kind: 'model', file };
-  v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), pane);
-  v.ws.focus = pane.id;
+// Shows a file or an artifact that the terminal's output named.
+function showWork(v, file) {
+  const open = modelOf(v);
+  if (open) {
+    open.file = file;
+    views.get(open.id).refresh();
+  }
+  v.ws.focus = (open || openModel(v, file)).id;
   showWorkspace(v.ws);
 }
 
@@ -1571,7 +1803,11 @@ function terminal(v) {
   const agent = pane.kind === 'shell' ? null : pane.kind;
   const box = el('div', { className: 'term' });
   v.body.append(box);
-  const openLink = (e, url) => e.ctrlKey && cmux.openExternal(url);
+  const openLink = (e, url) => {
+    const artifact = url.match(Lib.ARTIFACT)?.[0];
+    if (e.ctrlKey) cmux.openExternal(url);
+    else if (artifact) showWork(v, artifact);
+  };
   const term = (v.term = new Terminal({
     fontFamily: '"Cascadia Mono", Consolas, monospace',
     fontSize: 13,
@@ -1584,14 +1820,20 @@ function terminal(v) {
   v.fit = new FitAddon.FitAddon();
   term.loadAddon(v.fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(openLink));
-  // A model file name in the output is a link. A click shows the model beside this pane.
+  // The name of a model, web page, picture or PDF in the output is a link. A click shows it beside this pane. The project's own path may have spaces.
+  const works = Lib.workPaths(folderOf(v));
   term.registerLinkProvider({
     provideLinks(y, done) {
-      const text = term.buffer.active.getLine(y - 1)?.translateToString(true) || '';
-      done([...text.matchAll(Lib.MODEL_PATH)].map((m) => ({
+      const buffer = term.buffer.active;
+      let first = y - 1;
+      while (buffer.getLine(first)?.isWrapped) first--;
+      let text = ''; // the whole line, also when it goes on in the next rows
+      for (let i = first; i === first || buffer.getLine(i)?.isWrapped; i++) text += buffer.getLine(i)?.translateToString() || '';
+      const cell = (i) => ({ x: (i % term.cols) + 1, y: first + 1 + Math.floor(i / term.cols) });
+      done([...text.matchAll(works)].map((m) => ({
         text: m[0],
-        range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
-        activate: () => openModel(v, m[0]),
+        range: { start: cell(m.index), end: cell(m.index + m[0].length - 1) },
+        activate: () => showWork(v, m[0]),
       })));
     },
   });
@@ -1641,6 +1883,9 @@ function terminal(v) {
   });
   v.observer.observe(box);
 
+  // The first start in this window goes on with the conversation the pane had when the last window closed.
+  // One that was picked from the agent's own list need not be the newest, so that pane shows its list again.
+  v.cont ??= !!pane.used && !pane.resume;
   // A new conversation, so a restart of this pane must not go on with an older one.
   if (!v.cont && !pane.sessionId) delete pane.used;
   v.running = true;
@@ -1650,10 +1895,10 @@ function terminal(v) {
   const speak = el('button', { title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) }, icon('mic'), 'Speak');
   speak.setAttribute('aria-label', speak.title);
   v.el.querySelector('.status').after(speak);
-  speak.after(el('button', { className: 'cad', textContent: '3D', onclick: () => {
+  speak.after(el('button', { className: 'cad', onclick: () => {
     toggleModel(v); // layout() names it
     term.focus();
-  } }));
+  } }, '3D', el('span', { textContent: '+ artifacts' })));
   if (agent) {
     if (!pane.number) {
       const taken = Lib.leaves(ws.tree).filter((p) => p.kind === agent).map((p) => p.number);
@@ -1665,6 +1910,12 @@ function terminal(v) {
     title.classList.toggle('full', fullAccess);
   }
   if (agent) modelPicker(v);
+  const going = goOn.delete(pane.id) && !!pane.sessionId;
+  if (going && agent !== 'claude') setStatus(v, { state: 'working' }); // Claude reports it.
+  if (agent && pane.task && !going) {
+    askToContinue(v);
+    fit(); // The line takes room, and the agent starts at the size that is left.
+  }
   const folder = folderOf(v);
   const where = pane.copy
     ? el('button', { className: 'where', title: `${folder}\nIts own copy of ${ws.name}. Click to see its changes and add them to the project`, onclick: () => showCopy(ws, folder) }, icon('branch'), el('span', { textContent: pane.copy }))
@@ -1672,9 +1923,10 @@ function terminal(v) {
   where.setAttribute('aria-label', pane.copy ? `Works in the copy ${pane.copy}. Show its changes` : `Project of this terminal: ${folderName(folder)}. Choose another`);
   v.el.querySelector('.title').after(where);
   // "Go on with the newest conversation in this folder" can mean another pane's. Then the agent shows its list, and the user picks.
-  const twin = [...views.values()].some((o) => o !== v && o.pane.kind === agent && folderOf(o).toLowerCase() === folder.toLowerCase());
+  // Also one in a project that was not on screen yet.
+  const twin = workspaces.some((w) => Lib.leaves(w.tree).some((p) => p.id !== pane.id && p.kind === agent && (p.cwd || w.cwd).toLowerCase() === folder.toLowerCase()));
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume || (v.cont && twin), cont: v.cont && !twin, model: pane.model, fullAccess, cwd: folder, cols: term.cols, rows: term.rows })
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume || (v.cont && twin), cont: v.cont && !twin, model: pane.model, goOn: going, fullAccess, cwd: folder, cols: term.cols, rows: term.rows })
     .catch((err) => {
       term.write(`${reason(err)}\r\n${pane.copy ? 'Click the name of the copy' : 'Click the folder'} in the title bar to go on somewhere else.\r\n`);
       ended(v, `${agentName(v)} did not start.`);
@@ -1817,10 +2069,23 @@ cmux.onHook((id, ev) => {
     v.pane.sessionId = ev.session_id;
     save();
   }
+  if (ev.made) {
+    v.pane.made = [{ ...ev.made, at: Date.now() }, ...(v.pane.made || []).filter((m) => m.file !== ev.made.file)].slice(0, 20);
+    save();
+    const open = modelOf(v);
+    if (open) views.get(open.id)?.refresh();
+    else {
+      const cad = v.el.querySelector('.cad');
+      cad.classList.add('new');
+      cad.title = `Show ${ev.made.title || ev.made.file}, which ${agentName(v)} just made`;
+      cad.setAttribute('aria-label', cad.title);
+    }
+  }
   const status = Lib.claudeStatus(ev, v.state);
   if (status) setStatus(v, status);
 });
 cmux.onFocusPane((id) => views.has(id) && focusPane(id));
+cmux.onEscape(() => document.fullscreenElement && document.exitFullscreen());
 
 window.addEventListener('focus', () => {
   const v = focusedView();
@@ -1831,6 +2096,12 @@ window.addEventListener('beforeunload', saveNow);
 document.getElementById('new-workspace').onclick = () => addWorkspace(); // Without the click event, which addWorkspace would take for a terminal.
 document.getElementById('new-project-button').onclick = newProject;
 document.getElementById('next-unread').onclick = nextUnread;
+document.getElementById('continue-all').onclick = continueAll;
+document.getElementById('restart-button').onclick = () => {
+  const shells = [...views.values()].some((v) => v.pane.kind === 'shell' && v.running);
+  if (!shells || confirm('Restart cmux? What runs in a plain terminal, such as a dev server, is stopped and does not start again.')) restartApp();
+};
+cmux.onRestart(restartApp);
 document.getElementById('overview').onclick = toggleOverview;
 document.getElementById('hide-sidebar').onclick = toggleSidebar;
 if (localStorage.getItem('sidebar') === 'hidden') toggleSidebar();
@@ -1861,7 +2132,14 @@ setInterval(syncProjects, 60000); // Seldom, because reading the records holds u
   solo = env.state?.solo === true;
   renderFullAccess();
   workspaces = (env.state?.workspaces || []).map((w) => ({ ...w, branch: '' }));
+  // After a restart that was asked for, the agents that were at work go on. The mark counts for this one start.
+  for (const pane of workspaces.flatMap((ws) => Lib.leaves(ws.tree))) {
+    if (!pane.task?.go) continue;
+    delete pane.task.go;
+    goOn.add(pane.id);
+  }
   showWorkspace(workspaces[env.state?.active] || workspaces[0] || null);
+  if (goOn.size) startGoing();
   syncProjects();
   refreshUsage();
   if (!workspaces.length) addWorkspace(); // Nothing is open yet, so the projects are shown straight away.
