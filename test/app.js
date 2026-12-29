@@ -45,7 +45,9 @@ const { ANSWERS } = require('./answers');
   fs.mkdirSync(saved, { recursive: true });
   fs.mkdirSync(path.join(home, '.codex'));
   // The folders the agents write their records to, as on a computer where they have run. The progress tree watches them.
-  for (const records of ['.claude/projects', '.gemini/antigravity']) fs.mkdirSync(path.join(home, records), { recursive: true });
+  for (const records of ['.claude/projects/kept', '.gemini/antigravity']) fs.mkdirSync(path.join(home, records), { recursive: true });
+  // Claude goes on only with a session it has a record of. These two are resumed below.
+  for (const c of 'ae') fs.writeFileSync(path.join(home, '.claude', 'projects', 'kept', `${c.repeat(8)}-1111-4222-8333-444444444444.jsonl`), '');
   fs.writeFileSync(path.join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-test', display_name: 'GPT Test', visibility: 'list', priority: 1 }] }));
   fs.writeFileSync(path.join(saved, 'SKILL.md'), '---\nname: saved-skill\ndescription: Saves things.\n---\n');
   // CMUX_SPEECH makes the recognizer a stand-in that reports how much sound it was given.
@@ -330,9 +332,13 @@ const { ANSWERS } = require('./answers');
     // The agent's model list is in its title bar. Picking a model restarts the agent with it.
     await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind === "codex").id)');
     await until(() => app.run('focusedView().pane.kind === "codex" && focusedView().el.querySelectorAll(".pick option").length === 2'), 'Codex model list');
-    assert.equal(await app.run('[...focusedView().el.querySelector(".pick").options].map((o) => o.textContent).join()'), 'Default: GPT Test,GPT Test (newest)');
+    assert.equal(await app.run('[...focusedView().el.querySelector(".pick").options].map((o) => o.textContent).join()'), 'GPT Test (default),GPT Test (newest)');
     // A click on the list of a pane that is not the focused one must leave the list open, so it keeps the focus.
     await app.run('focusPane(Lib.leaves(active.tree).find((p) => p.kind !== "codex").id)');
+    // A pane of 300 pixels or less has no room for the list, so the window is made wider here.
+    assert.equal(await app.run('[...views.values()].find((v) => v.pane.kind === "codex").el.querySelector(".pick").offsetWidth'), 0);
+    await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
+    await until(() => app.run('[...views.values()].find((v) => v.pane.kind === "codex").el.querySelector(".pick").offsetWidth > 0'), 'model list in a wider window');
     assert.equal(await app.run('(() => { const v = [...views.values()].find((v) => v.pane.kind === "codex"); const p = v.el.querySelector(".pick"); p.focus(); return document.activeElement === p && active.focus === v.pane.id; })()'), true);
     const pickModel = (value) => app.run(`(() => { const p = focusedView().el.querySelector(".pick"); p.value = ${JSON.stringify(value)}; p.onchange(); })()`);
     const restarted = async (shown) => (await until(async () => (await app.screen()).replace(/\n/g, '').match(shown), String(shown)))[1];
@@ -345,6 +351,7 @@ const { ANSWERS } = require('./answers');
     assert.match(await launch(1, undefined, 'opus'), /^Claude: --settings .* --model opus$/);
     assert.match(await launch(3, undefined, 'gemini-x'), /^Gemini: --model gemini-x$/);
     assert.doesNotMatch(await launch(3, undefined, "x'; calc; '"), /calc/); // Not a model name, so it never reaches the command line.
+    await app.cdp('Emulation.clearDeviceMetricsOverride');
     fs.rmSync(stl);
     fs.rmSync(path.join(project, 'next.stl'));
     console.log('ok the 3D button shows the model of the project next to the agent, following the newest file');
@@ -368,9 +375,19 @@ const { ANSWERS } = require('./answers');
     await app.run('document.getElementById("new-workspace").click()');
     await until(() => app.run('document.getElementById("projects").open'), 'dropdown');
     assert.match(await app.run('document.querySelector("#projects button").textContent'), /\(open\)/);
-    await app.run('(() => { const i = document.querySelector("#projects input"); i.value = "zzz"; i.oninput(); })()');
-    assert.equal(await app.run('document.querySelectorAll("#projects button:not([hidden])").length'), 0);
-    await app.run('(() => { const i = document.querySelector("#projects input"); i.value = "MY PROJ"; i.oninput(); i.onkeydown({ key: "Enter" }); })()');
+    // Real key presses, because a search box once took text that was put in and no typing.
+    const found = () => app.run('document.querySelector("#projects input").value + ": " + [...document.querySelectorAll("#projects button:not([hidden])")].map((b) => b.firstChild.textContent).join() + (document.querySelector("#projects .none").hidden ? "" : ", none")');
+    const press = async (key) => {
+      await app.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key === 'Enter' ? '\r' : key });
+      await app.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key });
+    };
+    await app.run('document.querySelector("#projects input").focus()');
+    for (const c of 'zz') await press(c);
+    assert.equal(await found(), 'zz: Other folder, none');
+    await app.run('document.querySelector("#projects input").select()');
+    for (const c of 'MY PROJ') await press(c);
+    assert.match(await found(), /^MY PROJ: my project \(open\),Other folder$/);
+    await press('Enter');
     await until(() => app.run('!document.getElementById("projects").open'), 'dropdown closed');
     assert.equal(await app.run('workspaces.length'), count, 'an open project is shown, not opened twice');
     console.log('ok the project dropdown lists the folders, searches them, and goes back to an open project');

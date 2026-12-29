@@ -37,6 +37,47 @@ const Lib = {
     return out;
   },
 
+  // Where a new pane fits best in a layout that is `width` by `height`: {id, dir}, the largest pane and the side along which to halve it.
+  roomiest(tree, width, height) {
+    const [r] = Lib.rects(tree).panes.sort((a, b) => b.w * b.h - a.w * a.h);
+    return { id: r.id, dir: r.w * width > r.h * height * 1.3 ? 'row' : 'col' };
+  },
+
+  // The tasks that run or wait for an answer, for the top of the task list: the waiting ones first, then the newest.
+  tasks: (sessions) =>
+    sessions.filter((s) => s.state === 'needs' || s.state === 'working').sort((a, b) => (b.state === 'needs') - (a.state === 'needs') || (b.started || 0) - (a.started || 0)),
+
+  // A project's sessions by branch: [{dir, name, copy, sessions}], the project folder first (without dir), then each copy.
+  // copies are the copies that exist now, which are listed without a session too.
+  branches(sessions, copies = []) {
+    const trunk = { dir: '', name: '', sessions: [] };
+    const found = new Map(copies.map((copy) => [copy.dir.toLowerCase(), { dir: copy.dir, name: copy.name, copy, sessions: [] }]));
+    for (const s of sessions) {
+      if (!s.copy) {
+        trunk.sessions.push(s);
+        continue;
+      }
+      const dir = Lib.copyOf(copies, s.folder)?.dir || s.folder;
+      if (!found.has(dir.toLowerCase())) found.set(dir.toLowerCase(), { dir, name: s.copy, sessions: [] });
+      found.get(dir.toLowerCase()).sessions.push(s);
+    }
+    return [trunk, ...found.values()];
+  },
+
+  // The copy of a project that a folder is in, or undefined. copies is what copies.js gives.
+  copyOf(copies, folder) {
+    const at = `${folder}\\`.toLowerCase();
+    return copies?.find((c) => at.startsWith(`${c.dir}\\`.toLowerCase()));
+  },
+
+  // Which pane a Codex or Antigravity session belongs to that was just written for the first time. The agent does not say, so it is the pane
+  // in that folder where Enter was pressed last. Two panes in the same quarter of a minute leave it open, because a wrong guess mixes up
+  // two conversations. panes is [{id, kind, cwd, started, sent}], the running agents.
+  newSessionPane(session, panes, now = Date.now()) {
+    const near = panes.filter((p) => p.kind === session.agent && p.cwd.toLowerCase() === (session.folder || session.cwd).toLowerCase() && p.started - 2000 < session.started && now - p.sent < 15000);
+    return near.length === 1 ? near[0].id : undefined;
+  },
+
   // Cuts the sound of a microphone into phrases at the pauses, for the speech recognizer.
   // push() takes the next block of samples and returns the phrases that ended with it. flush() returns the phrase still being said.
   // level is how loud the last block was, from 0 to 1, for a meter.
@@ -200,6 +241,26 @@ const Lib = {
     return min < 1 ? 'now' : min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
   },
 
+  // What a browser pane says when a page does not open. code is Chromium's own word for the reason.
+  pageError(code, url) {
+    if (/CONNECTION_(REFUSED|TIMED_OUT|RESET)|EMPTY_RESPONSE/.test(code)) return `Nothing answers at ${url}. Check that its server is running.`;
+    if (/NAME_NOT_RESOLVED/.test(code)) return `There is no site at ${url}. Check the address and the internet connection.`;
+    if (/INTERNET_DISCONNECTED|NETWORK_CHANGED/.test(code)) return 'This computer is offline.';
+    return `${url} did not open: ${code}`;
+  },
+
+  // How long a task has been running.
+  lasting(from, now = Date.now()) {
+    const min = Math.floor((now - from) / 60000);
+    return min < 1 ? 'now' : min < 60 ? `for ${min} min` : `for ${Math.floor(min / 60)} h`;
+  },
+
+  // The key of a shortcut, as on an English keyboard: the digit of a digit key, and the letter of a key that writes another alphabet.
+  key(e) {
+    if (/^Digit\d$/.test(e.code)) return e.code[5];
+    return e.key.length === 1 && e.key > '~' && /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : e.key.toLowerCase();
+  },
+
   // The state of a session in the progress tree: its pane's while a pane runs it and reports one, else what its record says.
   // shortcut: a record's "working" counts for 5 minutes after its last write, so a longer quiet tool run shows no state. Ask the agent's process when that matters.
   sessionState(session, paneState, now = Date.now()) {
@@ -207,7 +268,8 @@ const Lib = {
     return session.state === 'working' && now - session.time > 300000 ? '' : session.state || '';
   },
 
-  // Which pane runs which session, as a Map of session -> pane id. panes is [{id, kind, cwd, sessionId, started}], the running agents.
+  // Which pane runs which session, as a Map of session -> pane id. panes is [{id, kind, cwd, sessionId, started, idle}], the running agents.
+  // An idle one was given no prompt yet, so it has no session.
   // A pane that knows its session id comes first. Claude names its session through its hooks. Codex and Antigravity do not,
   // so such a pane gets the newest session of its agent and folder that was written to since the pane started.
   // shortcut: two panes of one agent in one folder can swap sessions, and a session from another terminal in that folder can be taken for the pane's. Read the id from the agent once it offers one.
@@ -219,9 +281,9 @@ const Lib = {
     }
     const known = new Set(runs.values());
     for (const p of panes) {
-      if (known.has(p.id) || p.kind === 'claude') continue;
+      if (known.has(p.id) || p.kind === 'claude' || p.idle) continue;
       const s = sessions
-        .filter((s) => !runs.has(s) && s.agent === p.kind && s.cwd.toLowerCase() === p.cwd.toLowerCase() && s.time >= p.started)
+        .filter((s) => !runs.has(s) && s.agent === p.kind && (s.folder || s.cwd).toLowerCase() === p.cwd.toLowerCase() && s.time >= p.started)
         .sort((a, b) => b.time - a.time)[0];
       if (s) runs.set(s, p.id);
     }

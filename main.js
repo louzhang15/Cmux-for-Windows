@@ -10,6 +10,8 @@ const { shareSkills, listSkills } = require('./skills');
 const { startDictation } = require('./voice');
 const speech = require('./speech');
 const { createProject, knownProjects, projectDates } = require('./projects');
+const copies = require('./copies');
+const { ask } = require('./ask');
 const progress = require('./progress');
 const models = require('./models');
 const { agentModels, defaultModel } = require('./agentModels');
@@ -115,21 +117,33 @@ function startHookServer() {
 // The agent is part of the shell's own command line. Typing it into a starting shell loses characters.
 function agentScript(name, fullAccess, how) {
   const a = AGENTS[name];
-  const find = `$c = Get-Command ${a.commands.join(',')} -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1`;
+  // A new Windows PC runs no scripts, so there the .cmd of an agent is taken in place of its .ps1.
+  const kinds = `$k = if ((Get-ExecutionPolicy) -in 'Restricted','AllSigned') { 'Application' } else { 'Application','ExternalScript' }`;
+  const find = `$c = Get-Command ${a.commands.join(',')} -CommandType $k -ErrorAction SilentlyContinue | Select-Object -First 1`;
   const signIn = `& $c ${a.signedIn} *> $null`;
   const refreshPath = `$env:Path += ';' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')`;
-  return [
+  const steps = [
+    kinds,
     find,
     `if (!$c) { ${refreshPath}; ${find} }`,
-    `if (!$c) { Write-Host '${a.label} is not installed.'; if ((Read-Host 'Run "${a.install}" now? (y/n)') -eq 'y') { ${a.install}; ${refreshPath}; ${find} } }`,
+    `if (!$c) { Write-Host '${a.label} is not installed.'; if ((Read-Host 'Run "${a.install}" now? (y/n)') -eq 'y') { ${a.install.replace(/^npm /, 'npm.cmd ')}; ${refreshPath}; ${find} } }`,
     // Panes that start together share one sign-in: the first runs it, the others wait and then check again.
     a.signIn &&
-      `if ($c) { ${signIn}; if ($LASTEXITCODE) { $m = New-Object Threading.Mutex($false, 'cmux-win-sign-in'); try { while (!$m.WaitOne(500)) {} } catch {}; try { ${signIn}; if ($LASTEXITCODE) { & $c ${a.signIn} } } finally { $m.ReleaseMutex() } } }`,
+      `if ($c) { ${signIn}; if ($LASTEXITCODE) { $m = New-Object Threading.Mutex($false, 'cmux-win-sign-in'); try { if (!$m.WaitOne(500)) { Write-Host 'Waiting for the sign-in in another pane.'; while (!$m.WaitOne(500)) {} } } catch {}; try { ${signIn}; if ($LASTEXITCODE) { & $c ${a.signIn} } } finally { $m.ReleaseMutex() } } }`,
     `if ($c) { & $c ${a.args(how)} ${fullAccess ? a.fullAccess : ''} }`,
-    `Write-Host -NoNewline "$([char]27)]7770;exit$([char]7)"`,
-  ]
-    .filter(Boolean)
-    .join('; ');
+  ];
+  // The last line says that the agent has ended, also after Ctrl+C in one of the steps.
+  return `try { ${steps.filter(Boolean).join('; ')} } finally { [Console]::Write("$([char]27)]7770;exit$([char]7)") }`;
+}
+
+// Claude deletes the record of a session after some weeks. Asked for one that is gone, it would only print an error.
+function hasClaudeSession(id) {
+  const stored = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  try {
+    return fs.readdirSync(stored).some((dir) => fs.existsSync(path.join(stored, dir, `${id}.jsonl`)));
+  } catch {
+    return true; // The records cannot be read, so Claude decides.
+  }
 }
 
 function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd, cols, rows }) {
@@ -137,6 +151,12 @@ function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd,
   if (agent && !AGENTS[agent]) throw new Error(`Unknown agent ${agent}`);
   if (sessionId && !/^[0-9a-f-]{36}$/i.test(sessionId)) sessionId = null;
   if (model && !/^[\w.:[\]-]{1,80}$/.test(model)) model = null; // It becomes part of a command line.
+  // Never in another folder instead: an agent would then change files that nobody meant.
+  if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The folder ${cwd} is gone. It may be renamed, deleted, or on a drive that is not connected.`);
+  if (agent === 'claude' && sessionId && !hasClaudeSession(sessionId)) {
+    sessionId = null;
+    send('pty:data', id, 'The earlier session of this pane is no longer on this computer, so Claude starts a new one.\r\n');
+  }
   if (agent && agent !== 'claude') {
     try {
       shareSkills({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA });
@@ -145,13 +165,15 @@ function spawnPane({ id, agent, sessionId, resume, cont, model, fullAccess, cwd,
       send('pty:data', id, `Claude skills were not shared: ${err.message}\r\n`);
     }
   }
-  const args = ['-NoLogo', '-NoExit'];
-  if (agent) args.push('-Command', agentScript(agent, fullAccess === true, { sessionId, resume: resume === true, cont: cont === true, model }));
+  // PowerShell opens a folder with [ or ] in its name somewhere else, and a profile can change the folder. So the first command goes there.
+  const there = `Set-Location -LiteralPath '${quote(cwd)}'`;
+  const script = agent ? `${there}; ${agentScript(agent, fullAccess === true, { sessionId, resume: resume === true, cont: cont === true, model })}` : there;
+  const args = ['-NoLogo', '-NoExit', '-Command', script];
   const p = pty.spawn('powershell.exe', args, {
     name: 'xterm-256color',
     cols,
     rows,
-    cwd: fs.existsSync(cwd) ? cwd : os.homedir(),
+    cwd,
     env: { ...process.env, COLORTERM: 'truecolor', CMUX_PANE: id, CMUX_TOKEN: token },
   });
   const pane = { pty: p, buffer: '', timer: null, unread: 0 };
@@ -195,20 +217,31 @@ function openExternal(url) {
 
 ipcMain.handle('init', () => {
   let state = null;
+  let lost;
   try {
     state = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
   } catch (err) {
     if (err.code !== 'ENOENT') {
       // Keep an unreadable file for recovery. The next save would overwrite it.
-      fs.renameSync(stateFile(), `${stateFile()}.bad`);
+      lost = `${stateFile()}.${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.bad`;
+      fs.renameSync(stateFile(), lost);
     }
   }
-  return { state, build: Number(os.release().split('.')[2]), home: os.homedir() };
+  return { state, lost, build: Number(os.release().split('.')[2]), home: os.homedir(), screenReader: app.accessibilitySupportEnabled };
 });
-ipcMain.on('save', (_e, state) => {
-  fs.writeFileSync(stateFile() + '.tmp', JSON.stringify(state, null, 2));
-  fs.renameSync(stateFile() + '.tmp', stateFile());
-});
+// Another program, such as a virus scanner, can hold the file for a moment. After five tries the user is told.
+let saving;
+function saveState(state, tries = 5) {
+  clearTimeout(saving);
+  try {
+    fs.writeFileSync(stateFile() + '.tmp', JSON.stringify(state, null, 2));
+    fs.renameSync(stateFile() + '.tmp', stateFile());
+  } catch (err) {
+    if (tries > 1) saving = setTimeout(saveState, 1000, state, tries - 1);
+    else dialog.showMessageBox(win, { type: 'warning', message: 'The open projects and terminals could not be saved.', detail: err.message });
+  }
+}
+ipcMain.on('save', (_e, state) => saveState(state));
 ipcMain.handle('pick-folder', async (_e, title = 'Folder for the workspace') => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title });
   return r.filePaths[0];
@@ -226,6 +259,16 @@ ipcMain.handle('projects', () => {
 // and sent again when an agent writes to its record.
 ipcMain.handle('progress', () =>
   progress.watch({ home: os.homedir(), localAppData: process.env.LOCALAPPDATA }, (sessions) => send('progress', sessions)));
+// The copies of a project that agents work in, each a git worktree on a branch of its own.
+ipcMain.handle('copies', (_e, cwd) => copies.projectCopies(cwd, os.homedir()));
+ipcMain.handle('copies:uncommitted', (_e, cwd) => copies.uncommitted(cwd));
+ipcMain.handle('copies:add', (_e, cwd, name) => copies.addCopy(cwd, String(name), os.homedir()));
+ipcMain.handle('copies:merge', (_e, cwd, dir) => copies.mergeCopy(cwd, dir, os.homedir()));
+ipcMain.handle('copies:remove', async (_e, cwd, dir, force) => {
+  await copies.removeCopy(cwd, dir, force === true, os.homedir());
+  const left = progress.forget(dir);
+  if (left) send('progress', left);
+});
 ipcMain.handle('branch', (_e, cwd) =>
   new Promise((resolve) => {
     execFile('git', ['-C', cwd, 'branch', '--show-current'], { windowsHide: true }, (err, out) =>
@@ -256,7 +299,7 @@ ipcMain.handle('pr', (_e, cwd, branch) => {
   if (known?.branch === branch && Date.now() - known.at < 60000) return known.pr;
   return new Promise((resolve) => {
     // The shell lets Windows find gh.exe and also a gh.cmd. The command line is fixed text.
-    execFile('gh pr view --json number,state,url', { cwd, shell: true, windowsHide: true, timeout: 12000 }, (err, out) => {
+    ask('gh pr view --json number,state,url', 12000, { cwd }, (err, out) => {
       let pr = null;
       try {
         const { number, state, url } = JSON.parse(err ? 'null' : out);
@@ -293,10 +336,27 @@ const usualModel = async (agent) =>
 ipcMain.handle('usage', usage);
 ipcMain.handle('models:read', (_e, file) => models.readModel(file));
 ipcMain.handle('models:changed', (_e, file) => models.changedAt(file));
-ipcMain.handle('pty:spawn', async (_e, opts) => spawnPane({ ...opts, model: opts.model || (opts.agent ? await usualModel(opts.agent) : undefined) }));
+// Finding the usual model takes time. A pane that was closed or started again meanwhile must not start this one's agent.
+const starts = new Map(); // pane id -> its newest start
+ipcMain.handle('pty:spawn', async (_e, opts) => {
+  starts.set(opts.id, opts);
+  const model = opts.model || (opts.agent ? await usualModel(opts.agent) : undefined);
+  if (starts.get(opts.id) !== opts) return;
+  starts.delete(opts.id);
+  spawnPane({ ...opts, model });
+});
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.pty.write(data));
-ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.get(id)?.pty.resize(cols, rows));
-ipcMain.on('pty:kill', (_e, id) => killPane(id));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  try {
+    ptys.get(id)?.pty.resize(cols, rows);
+  } catch {
+    // The process has just exited.
+  }
+});
+ipcMain.on('pty:kill', (_e, id) => {
+  starts.delete(id);
+  killPane(id);
+});
 ipcMain.on('pty:ack', (_e, id, n) => {
   const pane = ptys.get(id);
   if (!pane) return;
@@ -331,9 +391,12 @@ function createWindow() {
     backgroundColor: '#0e1217',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, webviewTag: true },
   });
-  // The microphone is for this window's Speak box, and for sound only. A page in a browser pane gets neither microphone nor camera.
+  // The microphone is for this window's Speak box, and for sound only. A page in a browser pane may fill the pane, and gets nothing else:
+  // no camera, clipboard, location, notifications or other programs.
+  const mayPage = (permission) => permission === 'fullscreen';
   session.defaultSession.setPermissionRequestHandler((contents, permission, done, details) =>
-    done(permission !== 'media' || (contents === win.webContents && details.mediaTypes?.join() === 'audio')));
+    done(contents === win.webContents ? permission !== 'media' || details.mediaTypes?.join() === 'audio' : mayPage(permission)));
+  session.defaultSession.setPermissionCheckHandler((contents, permission) => contents === win.webContents || mayPage(permission));
   win.loadFile('index.html');
   win.on('focus', () => win.flashFrame(false));
   win.webContents.on('will-navigate', (e) => e.preventDefault());

@@ -31,10 +31,12 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - The sidebar links the pull request of the workspace's branch, with its state. This needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
 - Every open project has its own share of the window, side by side, so several projects are worked on at once. The corners button in a pane's title bar (Ctrl+Shift+F, or a double click on the title bar) fills the window with one project, and brings the others back.
 - Inside a project, panes split right and down. Each holds Claude, Codex, Gemini, PowerShell, a web browser or a 3D model.
+- Several agents work on one project at once, each in its own copy if you want, so that none overwrites the work of another. See [Several agents on one project](#several-agents-on-one-project).
+- The **+** next to an open project in the sidebar adds an agent to it, in the largest pane of that project.
 - The **3D** button in a terminal's title bar opens the project's newest CAD model next to that terminal, and closes it again. No model pane opens on its own.
 - The small arrow left of an open project unfolds its running agents and terminals, each with its state and latest message. A click goes to that terminal. The app remembers which projects are unfolded.
 - The sidebar folds away to a narrow strip of icons with the button at its top right, or Ctrl+Shift+B.
-- **Progress** in the sidebar (Ctrl+Shift+P) opens a tree of every project beside it: the project, under it its Claude, Codex and Gemini sessions with the newest first, and under a session the steps its agent wrote down. A session and a project show a bar and a count such as "3 of 7". A session that waits for you is marked, and **Working**, **Needs me** and **Done** narrow the tree. A click on a session goes to its terminal, or opens a terminal that picks the session up. The tree is hidden until you open it, and the rest of the window stays as it is. See [Progress](#progress).
+- **Tasks** in the sidebar (Ctrl+Shift+P) shows who works on what. **Running now** lists every agent that works or waits for you, in all projects, with its task, its project, its copy and since when. **All projects** is a tree below it: the project, its branches, on each branch the Claude, Codex and Gemini sessions with the newest first, and under a session the steps its agent wrote down. A session and a project show a bar and a count such as "3 of 7", and a copy shows how many files differ from the project. **Working**, **Needs you** and **Finished** narrow the tree. A click on a task goes to its terminal, or opens a terminal that picks the session up. The numbers on the button count the agents that wait and that work, also while the list is closed. See [Tasks](#tasks).
 - **All terminals** (Ctrl+Shift+A) shows every running terminal of every project at once, each one live. A click zooms that terminal in.
 - While one project fills the window, the terminals of the other projects stay live in a strip on the right. A click on one switches to it.
 - **All terminals** and the strip show each agent's state and latest message, such as "Working: add the mounting holes".
@@ -46,9 +48,30 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 - The project list can be ordered by last opened, by last push to GitHub, or by name, and shows both dates under each project. The push date is the newest commit the repository has on its remote, read from this computer without the network.
 - Each terminal has a folder button in its title bar. It opens the project list and moves that one terminal to the chosen project, where its agent starts fresh.
 - An agent starts on a set model with nothing to choose: Claude on Opus 5.6, Codex on GPT-6.3-Astra, Gemini on Neon (XHigh). When an agent no longer offers that model, it starts on its newest one. The names are in `agentModels.js`.
-- Each agent pane has a model list in its title bar, with the newest model marked. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
+- Each agent pane has a model list in its title bar, with the newest model marked. A pane narrower than about 300 pixels hides it until the pane is wider, for example with the corners button. Picking a model restarts that agent with it, and the agent goes on with its conversation if you had typed something.
 - A pane gets a blue border, and Windows shows a notification, when an agent finishes or needs an answer.
-- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini start new ones, except in a pane that was opened from the progress tree, which continues its session.
+- When an agent ends, a line at the bottom of its pane says so, and **Start again** brings it back with its conversation.
+- The layout returns after a restart. Claude continues its last conversation. Codex and Gemini continue theirs when the app saw which conversation the pane had, and start a new one otherwise.
+
+## Several agents on one project
+
+Two agents in one folder overwrite each other's files. So when a project already has an agent, the start screen of the next one asks where it should work:
+
+- **In its own copy of the project.** Type what it will work on, such as "front end". The app makes a git worktree on a branch of that name, in `.cmux-win\worktrees` in your user folder. The project folder does not change.
+- **In the project folder**, together with the others.
+- **In a copy that exists already** and has no agent.
+
+The title bar of an agent in a copy has a button with the branch's name. It opens a panel with the files that changed, and these buttons:
+
+| Button | What it does |
+| --- | --- |
+| **Add to main** (or the branch the project is on) | Commits what the agent left uncommitted in the copy and merges the branch. It is tried first without touching a file. When both sides changed the same lines, nothing changes, and the panel offers to let the copy's agent join the versions. Changes in the project folder that are not committed are never overwritten. |
+| **Go to its terminal**, or **Open an agent in it** | Shows the copy's agent, or starts one there |
+| **Delete the copy** | Deletes the folder and its branch, after a question when it has work that is not in the project |
+
+Closing an agent keeps a copy that has work in it. A copy without any change goes together with its last pane.
+
+A copy starts from the last commit. It does not have changes that are not committed yet, or files that Git ignores, such as `node_modules` and `.env`, so the agent installs or creates those again. A project without a git repository and a first commit has no copies. The panel lists the changed files without showing the lines in them.
 
 ## Keys
 
@@ -58,7 +81,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | Ctrl+Shift+A | All terminals at once, and back |
 | Ctrl+Shift+F | Fill the window with the current project, and back to all projects side by side |
 | Ctrl+Shift+B | Fold the sidebar away, and back |
-| Ctrl+Shift+P | Progress tree of every project, and back |
+| Ctrl+Shift+P | Tasks, and back |
 | Ctrl+1 to Ctrl+9 | Go to workspace |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / down |
 | Ctrl+Alt+arrows | Move between panes |
@@ -68,6 +91,7 @@ Each agent uses the account its own tool is signed in to. A Claude pane that fin
 | Ctrl+C / Ctrl+V | Copy a selection / paste |
 | Shift+Enter | New line in an agent's prompt |
 | Ctrl+click | Open a link |
+| F6 | Go to the next part of the window: sidebar, tasks, terminal |
 
 The app's keys do not work while a web page has the focus. Click a pane or the sidebar first.
 
@@ -78,9 +102,9 @@ The app's keys do not work while a web page has the focus. Click a pane or the s
 - Antigravity sends them only after you turn on **notifications** in its `/settings`.
 - Google moved free, Pro and Ultra accounts from `gemini` to `agy` on 18 June 2026. The Gemini button runs `agy`, or `gemini` when only that is installed.
 
-## Progress
+## Tasks
 
-The tree reads the records that the agents keep on this computer, and never writes to them. Reading starts when the tree is first opened. After that, whatever an agent writes shows within a second. The lists of Codex and Antigravity are SQLite databases, and SQLite writes a file beside a database that it reads. So each reading works on a copy in the temporary folder, which is deleted right after.
+The list reads the records that the agents keep on this computer, and never writes to them. Reading starts when the list is first opened, or when a Codex or Gemini pane starts. After that, whatever an agent writes shows within a second. The lists of Codex and Antigravity are SQLite databases, and SQLite writes a file beside a database that it reads. So each reading works on a copy in the temporary folder, which is deleted right after.
 
 | Agent | Sessions from | Steps | State |
 | --- | --- | --- | --- |
@@ -91,6 +115,7 @@ The tree reads the records that the agents keep on this computer, and never writ
 - A session that runs in a pane of this app shows that pane's state, which Claude reports through its hooks. Any other session shows what its record says. A record that says "working" counts for five minutes after its last line, or after the last line of one of Claude's subagents.
 - A permission prompt of Claude leaves no line in its record, so **Needs you** shows for Claude only in a pane of this app.
 - Left out: subagents, sessions in a folder that is gone, sessions in the agents' own scratch folders, and threads on claude.ai.
+- An agent that writes no steps shows its state, since when it works, and how many files it changed in its copy.
 - The first reading takes the last 2 MB of each record. A step list written before that shows when the agent writes it again.
 - Codex packs a record away about a week after its session ended. Such a session is listed as finished, without steps.
 - A Codex or Gemini pane that this app started fresh is matched to the newest session of that agent in its folder.
@@ -112,7 +137,7 @@ Agents that are already running keep the access they started with.
 
 ## 3D models
 
-An agent that starts in a project with model files gets a **3D model** pane beside it. The pane draws the newest STEP, STL, 3MF, OBJ or GLB file of the project, so it shows what the agent just made. The list at the top of the pane pins one file instead. Closing the pane keeps it closed for that project, and the pane choice **3D model** (key 9) opens it again. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
+The **3D** button in a terminal's title bar opens a **3D model** pane beside it, and closes it again. The pane draws the newest STEP, STL, 3MF, OBJ or GLB file of the project, so it shows what the agent just made. The list at the top of the pane pins one file instead. The start screen of a pane has the choice **3D model** (key 9) too. Drag to turn the model, scroll to zoom, right-drag to move it. The pane title shows the triangle count and the size as width, depth and height.
 
 When an agent writes the file again, the pane draws the new version and keeps the view. A 17 MB STEP file takes about 14 seconds to draw, and the app stays usable meanwhile. A model file name in an agent's output is a link, and a click opens that model beside the pane.
 

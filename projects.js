@@ -9,6 +9,39 @@ const { inside, isFolder, list, readJson } = require('./skills');
 // Claude keeps a folder's sessions under the folder's path, with every other character turned into "-".
 const sessionFolder = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
 
+// Where this app keeps the copies of projects that agents work in, outside the projects and outside OneDrive.
+const copiesFolder = (home) => path.join(home, '.cmux-win', 'worktrees');
+
+// The project that a folder belongs to: {cwd, copy}. A copy made by git (a worktree) that lives in this app's folder, or inside
+// the project as Claude's own do, is part of that project, and `copy` is its name. Any other folder is its own project.
+function projectOf(cwd, home) {
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    const git = path.join(dir, '.git');
+    const stat = fs.statSync(git, { throwIfNoEntry: false });
+    if (stat?.isFile()) {
+      const main = /^gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+\s*$/.exec(fs.readFileSync(git, 'utf8'))?.[1];
+      const root = main && path.resolve(dir, main);
+      if (!root || !isFolder(root) || !(inside(root, dir) || inside(copiesFolder(home), dir))) return { cwd };
+      const project = path.join(root, path.relative(dir, cwd));
+      return { cwd: fs.realpathSync.native(isFolder(project) ? project : root), copy: path.basename(dir) };
+    }
+    if (stat || path.dirname(dir) === dir) return { cwd };
+  }
+}
+
+// Windows takes about 20 seconds to give up on a network folder that is offline, and every terminal would stand still for that long.
+// So such a folder is asked about in the background, and it counts as absent until it has answered.
+const network = new Map(); // folder -> {at, there}
+function answers(cwd) {
+  if (!/^[\\/]{2}/.test(cwd)) return true;
+  const known = network.get(cwd);
+  if (known && Date.now() - known.at < 300000) return known.there;
+  const next = { at: Date.now(), there: known?.there || false };
+  network.set(cwd, next);
+  fs.promises.stat(cwd).then(() => (next.there = true), () => (next.there = false));
+  return next.there;
+}
+
 function start(file) {
   const fd = fs.openSync(file, 'r');
   try {
@@ -71,10 +104,12 @@ function projectTimes({ home, localAppData, appData }) {
       .sort((a, b) => b.time - a.time);
   const found = new Map(); // folder -> time of its newest session
   const add = (cwd, time = 0) => {
-    if (!isFolder(cwd)) return;
+    if (!answers(cwd) || !isFolder(cwd)) return;
     const real = fs.realpathSync.native(cwd); // "c:/x" and "C:\X" are one folder
     // Claude's own scratch folders and the temporary folders are in the local app data folder. Codex keeps its working copies in its own.
-    if (!inside(localAppData, real) && !inside(codex, real)) found.set(real, Math.max(time, found.get(real) || 0));
+    if (inside(localAppData, real) || inside(codex, real)) return;
+    const project = projectOf(real, home).cwd; // work in a copy is work on the project
+    found.set(project, Math.max(time, found.get(project) || 0));
   };
   for (const cwd of Object.keys(readJson(path.join(home, '.claude.json')).projects || {})) {
     add(cwd, sessions(path.join(stored, sessionFolder(cwd)))[0]?.time);
@@ -206,7 +241,9 @@ async function createProject(parent, name) {
   }
   // The project list finds repositories, so the project is listed before an agent has worked in it. Without git it still opens.
   await run('git', ['init', '-q', cwd], 8000);
+  // An empty first commit, so that a second agent can work in a copy from the start. Git refuses it until it knows the user's name.
+  await run('git', ['-C', cwd, 'commit', '-q', '--allow-empty', '-m', 'Start the project'], 8000);
   return cwd;
 }
 
-module.exports = { createProject, knownProjects, projectDates, matchRepos, claudeFolder, codexState, rows };
+module.exports = { answers, createProject, knownProjects, projectDates, matchRepos, claudeFolder, codexState, rows, projectOf, copiesFolder, inside };

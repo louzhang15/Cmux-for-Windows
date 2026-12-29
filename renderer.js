@@ -17,6 +17,15 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children);
   return node;
 };
+// Fills a list anew only when it would look different. A list made anew under the mouse loses the click, and the keyboard its place.
+function refill(list, items) {
+  if (el('ul', {}, ...items).innerHTML === list.innerHTML) return;
+  const held = list.contains(document.activeElement) && document.activeElement.dataset.key;
+  const top = list.scrollTop;
+  list.replaceChildren(...items);
+  list.scrollTop = top;
+  if (held) (list.querySelector(`[data-key="${CSS.escape(held)}"]`) || list.querySelector('[aria-current="true"]'))?.focus();
+}
 // Line drawings for the buttons of a pane's title bar, on a 24 by 24 grid.
 const ICONS = {
   mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
@@ -27,6 +36,8 @@ const ICONS = {
   arrow: 'M9 6l6 6-6 6',
   ring: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0 -18',
   fill: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  branch: 'M7 8v8M7 16a2 2 0 1 0 .01 0M7 4a2 2 0 1 0 .01 0M17 5a2 2 0 1 0 .01 0M17 9c0 4-10 2-10 7',
+  plus: 'M12 5v14M5 12h14',
 };
 const icon = (name) => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -48,7 +59,17 @@ const mark = (node, kind) => {
 const focusedView = () => active && views.get(active.focus);
 const newPane = () => ({ id: crypto.randomUUID(), kind: 'choose' });
 const isAgent = (v) => v.running && AGENTS.includes(v.pane.kind);
-const busyCount = () => [...views.values()].filter((v) => isAgent(v) && v.state === 'working').length;
+// "Claude (front-end)" for an agent that works in a copy of its project, so two Claudes can be told apart.
+// The second Claude in a project is "Claude 2".
+const agentName = (v) => LABELS[v.pane.kind] + (v.pane.number > 1 ? ` ${v.pane.number}` : '');
+const who = (v) => agentName(v) + (v.pane.copy ? ` (${v.pane.copy})` : '');
+const folderOf = (v) => v.pane.cwd || v.ws.cwd;
+// A terminal that was moved to another project works there, although it stays where it is on screen.
+const moved = (v) => !v.pane.copy && !!v.pane.cwd && v.pane.cwd !== v.ws.cwd;
+const projectName = (v) => (moved(v) ? folderName(v.pane.cwd) : v.ws.name);
+const isBusy = (v) => isAgent(v) && (v.state === 'working' || v.state === 'needs');
+const doing = (v) => (v.state === 'needs' ? 'waiting for you' : 'still working');
+const busyCount = () => [...views.values()].filter(isBusy).length;
 window.busyCount = busyCount; // main.js asks before it closes the window
 
 let saveTimer;
@@ -94,16 +115,187 @@ function openWorkspace(cwd) {
   showWorkspace(ws);
 }
 
+// Puts a new pane into a project, in half of its largest one.
+function insertPane(ws, pane) {
+  const share = shown().includes(ws) ? Lib.cells(shown().length)[shown().indexOf(ws)] : { w: 1, h: 1 };
+  const { id, dir } = Lib.roomiest(ws.tree, stage.clientWidth * share.w, stage.clientHeight * share.h);
+  ws.tree = Lib.split(ws.tree, id, dir, pane);
+  ws.focus = pane.id;
+}
+// One more agent for a project that is open already. A start screen that is still waiting is used first.
+function addAgent(ws) {
+  const waiting = Lib.leaves(ws.tree).find((p) => p.kind === 'choose');
+  if (waiting) ws.focus = waiting.id;
+  else insertPane(ws, newPane());
+  showWorkspace(ws);
+}
+
+// ---- copies of a project ----
+
+async function readCopies(ws) {
+  ws.copies = await cmux.copies(ws.cwd);
+  renderSidebar();
+  return ws.copies.copies;
+}
+const inCopy = (v, copy) => !!v.pane.copy && !!Lib.copyOf([copy], folderOf(v));
+const filesLeft = (copy) => `${copy.files.length} changed file${copy.files.length === 1 ? '' : 's'}`;
+
+// Types a prompt into an agent's terminal and sends it.
+function ask(v, prompt) {
+  v.term.paste(prompt);
+  // After the pasted words have arrived, so the agent reads Enter as "send".
+  setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
+}
+
+// What an agent changed in its copy of a project, and the buttons that bring it into the project or delete it.
+async function showCopy(ws, folder) {
+  const box = document.getElementById('copy');
+  const [note, buttons, list] = [el('p', {}), el('div', { className: 'pair' }), el('ul', {})];
+  note.setAttribute('role', 'status');
+  const title = el('h2', { textContent: 'Reading the copy' });
+  const about = el('p', {});
+  box.replaceChildren(title, about, note, buttons, list);
+  if (!box.open) box.showModal();
+  const isOpen = () => box.open && title.isConnected;
+  const say = (text, ...more) => note.replaceChildren(text, ...more);
+  const workers = (test) => [...views.values()].filter((v) => v.ws === ws && isAgent(v) && test(v));
+  // Runs one of the buttons' actions. The buttons wait meanwhile, because git works on one thing at a time.
+  const run = (doing, action) => async () => {
+    buttons.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    say(doing);
+    try {
+      await action();
+    } catch (err) {
+      say(reason(err));
+    }
+    if (isOpen()) await draw();
+  };
+  const askButton = (v, text, prompt) => el('button', { textContent: text, onclick: () => {
+    box.close();
+    focusPane(v.pane.id);
+    ask(v, prompt);
+  } });
+
+  async function draw() {
+    const copy = Lib.copyOf(await readCopies(ws), folder);
+    if (!isOpen()) return;
+    if (!copy) {
+      title.textContent = 'This copy is gone';
+      const left = [...views.values()].find((v) => v.ws === ws && folderOf(v) === folder);
+      about.textContent = left ? `Its folder was deleted. ${LABELS[left.pane.kind]} can go on in the project folder.` : 'Its folder was deleted.';
+      buttons.replaceChildren(...(left ? [el('button', { className: 'create', textContent: 'Go on in the project folder', onclick: () => {
+        box.close();
+        moveTerminal(left, ws.cwd);
+      } })] : []));
+      return list.replaceChildren();
+    }
+    const target = ws.copies.branch || 'the project';
+    const here = workers((v) => inCopy(v, copy));
+    const fresh = copy.files.length > 0;
+    title.textContent = copy.name;
+    about.textContent = `A copy of ${ws.name} on the branch ${copy.branch || 'none'}. ${here.length ? `${here.map((v) => LABELS[v.pane.kind]).join(' and ')} work${here.length > 1 ? '' : 's'} in it. ` : ''}${fresh ? `${filesLeft(copy)} ${copy.files.length === 1 ? 'is' : 'are'} not in ${target} yet.` : `Everything in it is in ${target}.`}`;
+
+    const merge = run(`Adding the work to ${target}`, async () => {
+      const working = here.find((v) => v.state === 'working');
+      if (working && !confirm(`${LABELS[working.pane.kind]} is still working in ${copy.name}. Add what it has done so far?`)) return say('');
+      const result = await cmux.mergeCopy(ws.cwd, copy.dir);
+      if (result.merged !== undefined) return say(`Added to ${target}. The copy stays, so its agent can go on.`);
+      const names = (result.conflicts || result.blocked).join(', ');
+      if (result.conflicts) {
+        say(`Nothing was changed. ${target} and this copy both changed the same places in: ${names}. `,
+          here[0] ? askButton(here[0], `Let ${LABELS[here[0].pane.kind]} join them`, `Merge the branch ${target} into this branch and solve the conflicts in ${names}. Keep what both sides intended, check that it works, and commit.`)
+            : 'Open an agent in this copy and ask it to join the two versions.');
+      } else {
+        const [owner] = workers((v) => !v.pane.copy && folderOf(v) === ws.cwd);
+        say(`Nothing was changed. The project folder has changes in the same files that are not committed yet: ${names}. `,
+          owner ? askButton(owner, `Let ${LABELS[owner.pane.kind]} commit them`, 'Commit the current changes with a fitting message.') : 'Commit them there first, then try again.');
+      }
+    });
+    const remove = run('Deleting the copy', async () => {
+      const left = fresh || copy.commits > 0;
+      if (!confirm(left ? `Delete ${copy.name} for good? ${fresh ? filesLeft(copy) : 'Commits'} in it will be lost, because they are not in ${target}.` : `Delete the copy ${copy.name}? Its work is already in ${target}.`)) return say('');
+      const panes = [...views.values()].filter((v) => v.ws === ws && inCopy(v, copy));
+      panes.forEach(dropPane);
+      showWorkspace(ws);
+      await cmux.removeCopy(ws.cwd, copy.dir, left);
+      box.close();
+      readCopies(ws);
+    });
+    const add = el('button', { className: 'create', textContent: `Add to ${target}`, title: `Merges the branch ${copy.branch} into ${target} in ${ws.cwd}`, disabled: !fresh && !copy.commits, onclick: merge });
+    const open = el('button', { textContent: here.length ? 'Go to its terminal' : 'Open an agent in it', onclick: () => {
+      box.close();
+      if (here.length) return focusPane(here[0].pane.id);
+      ws.pick = copy.dir; // the start screen then has this copy chosen
+      addAgent(ws);
+    } });
+    buttons.replaceChildren(add, open, el('button', { textContent: 'Delete the copy', onclick: remove }));
+    list.replaceChildren(...copy.files.slice(0, 200).map((f) => el('li', {}, el('small', { textContent: f.how }), f.name)),
+      ...(copy.files.length > 200 ? [el('li', { textContent: `and ${copy.files.length - 200} more` })] : []));
+  }
+  await draw();
+}
+
+// The part of a start screen that asks where the agent works, when the project has another agent or a copy already.
+// It gives the question as `node`, and `settle(kind)`, which makes a new copy if that was chosen and puts the folder into the pane.
+function whereToWork(v) {
+  const { ws, pane } = v;
+  const { ready, copies = [] } = ws.copies || {};
+  const others = [...views.values()].filter((o) => o !== v && o.ws === ws && o.running);
+  const free = copies.filter((copy) => !others.some((o) => inCopy(o, copy)));
+  const beside = others.filter((o) => !o.pane.copy && folderOf(o) === ws.cwd);
+  if (!others.length && !free.length) return null;
+  const names = [...new Set(beside.map((o) => LABELS[o.pane.kind]))].join(' and ');
+  if (!ready) {
+    if (!beside.length) return null;
+    return { node: el('p', { className: 'where-note', textContent: `${names} already works in this folder, and both will change the same files. Separate copies need a git repository with a commit. Ask ${names} to make one, then open another pane.` }), settle: async () => {} };
+  }
+  const name = el('input', { type: 'text', placeholder: 'What it will work on, such as front end', maxLength: 60, spellcheck: false });
+  name.setAttribute('aria-label', name.placeholder);
+  const left = el('span', {});
+  const option = (value, label, detail, ...more) => {
+    const radio = el('input', { type: 'radio', name: `where-${pane.id}`, value });
+    return el('label', {}, radio, el('span', {}, el('b', { textContent: label }), el('small', {}, detail), ...more));
+  };
+  const node = el('fieldset', { className: 'where-to' }, el('legend', { textContent: 'Where should it work?' }),
+    option('new', 'In its own copy of the project', el('span', {}, 'It cannot overwrite the work of another agent. You add its work to the project when it is done.', left), name),
+    option('folder', 'In the project folder', beside.length ? `Together with ${names}. They see each other's changes at once, and can overwrite them.` : 'Its changes are in the project at once.'),
+    ...free.map((copy) => option(copy.dir, `In the copy ${copy.name}`, copy.files.length ? `${filesLeft(copy)} not in the project yet` : 'Nothing new in it')));
+  const wanted = free.find((copy) => copy.dir === ws.pick) ? ws.pick : beside.length ? 'new' : 'folder';
+  delete ws.pick;
+  const radios = [...node.querySelectorAll('[type="radio"]')];
+  radios.find((r) => r.value === wanted).checked = true;
+  name.onfocus = () => (radios[0].checked = true);
+  cmux.uncommitted(ws.cwd).then((n) => {
+    if (n) left.textContent = ` It starts from the last commit, so it does not have the ${n === 1 ? 'one file' : `${n} files`} in the project folder that ${n === 1 ? 'is' : 'are'} not committed yet.`;
+  }, () => {});
+  const settle = async (kind) => {
+    const chosen = radios.find((r) => r.checked).value;
+    if (chosen === 'folder') return;
+    const copy = chosen === 'new' ? await cmux.addCopy(ws.cwd, name.value.trim() || LABELS[kind]) : { cwd: chosen, name: free.find((c) => c.dir === chosen).name };
+    Object.assign(pane, { cwd: copy.cwd, copy: copy.name });
+    readCopies(ws);
+  };
+  return { node, settle, fresh: () => radios[0].checked };
+}
+
 // The project dropdown: the folders the agents have worked in. The folder dialog is the last choice.
 // A search field that hides the buttons of a list which do not match. Enter picks the first match.
-function searchBox(box, label) {
+// words gives the text of a button that is searched. A button marked "always" stays.
+function searchBox(box, label, words = (b) => b.textContent) {
+  const none = el('p', { className: 'none', textContent: 'Nothing found.', hidden: true });
   const filter = el('input', { type: 'search', placeholder: label });
   filter.setAttribute('aria-label', label);
   filter.oninput = () => {
     const q = filter.value.trim().toLowerCase();
-    for (const b of box.querySelectorAll('button')) b.hidden = !b.textContent.toLowerCase().includes(q);
+    const buttons = [...box.querySelectorAll('button')].filter((b) => !b.dataset.always);
+    for (const b of buttons) b.hidden = !words(b).toLowerCase().includes(q);
+    none.hidden = buttons.some((b) => !b.hidden);
+    filter.after(none);
   };
-  filter.onkeydown = (e) => e.key === 'Enter' && box.querySelector('button:not([hidden])')?.click();
+  // In braces, because a handler that gives back false stops the key from being typed.
+  filter.onkeydown = (e) => {
+    if (e.key === 'Enter') box.querySelector('button:not([hidden], [data-always])')?.click();
+  };
   return filter;
 }
 
@@ -111,11 +303,17 @@ function searchBox(box, label) {
 async function showSkills() {
   const box = document.getElementById('skills');
   if (box.open) return box.close();
-  const skills = await cmux.skills();
+  let skills;
+  try {
+    skills = await cmux.skills();
+  } catch (err) {
+    box.replaceChildren(el('p', { textContent: `The skills could not be read. ${reason(err)}` }));
+    return box.showModal();
+  }
   const use = (name) => {
-    box.close();
     const v = focusedView();
-    if (!v?.term) return;
+    if (!v?.term) return (box.querySelector('p').textContent = 'Start an agent in this pane first. Then click the skill again.');
+    box.close();
     v.term.input(`Use the ${name} skill to `, true);
     v.term.focus();
   };
@@ -184,6 +382,8 @@ function compose(v) {
   let shown = ''; // the drafts as they stand at the end of the box
   const box = el('div', { className: 'compose' });
   const isOpen = () => v.box === box;
+  // The user may have gone on to another pane meanwhile. The keys typed there must not come here.
+  const hasKeyboard = () => box.contains(document.activeElement);
   const join = (a, b) => (a && b && !/\s$/.test(a) ? `${a} ${b}` : a + b);
   // Puts a phrase's final words after the typed text, and the drafts of later phrases after those.
   const show = (final = '') => {
@@ -226,7 +426,11 @@ function compose(v) {
     drafts.set(n, words);
     show();
   };
-  const mic = el('button', { className: 'mic', onclick: () => (ear ? rest() : wake()) }, icon('mic'));
+  const mic = el('button', { className: 'mic', onclick: () => {
+    if (ear) rest();
+    else wake();
+    text.focus(); // so Enter and Esc work again
+  } }, icon('mic'));
   const press = (on) => {
     mic.setAttribute('aria-pressed', on);
     mic.title = on ? 'Stop listening' : 'Listen to the microphone';
@@ -248,7 +452,7 @@ function compose(v) {
       press(false);
       say(MIC_ERRORS[err.name] || `The microphone did not start: ${err.message}`);
     }
-    text.focus();
+    if (hasKeyboard()) text.focus();
   };
   const rest = () => {
     ear?.stop();
@@ -259,8 +463,9 @@ function compose(v) {
   const close = () => {
     v.box = null;
     rest();
+    const back = hasKeyboard();
     box.remove();
-    v.term.focus();
+    if (back) v.term.focus();
   };
   let sending = false;
   const send = async () => {
@@ -270,12 +475,14 @@ function compose(v) {
     if (pending) say('Writing your last words');
     await written;
     if (!isOpen()) return; // closed with Esc meanwhile
+    // PowerShell is what runs there now, and it would run the prompt as a command.
+    if (AGENTS.includes(v.pane.kind) && !v.running) {
+      sending = false;
+      return say(`${LABELS[v.pane.kind]} has ended in this pane, so nothing was sent. Press Start again below, then send it.`);
+    }
     const prompt = text.value.trim();
     close();
-    if (!prompt) return;
-    v.term.paste(prompt);
-    // After the pasted words have arrived, so the agent reads Enter as "send".
-    setTimeout(() => views.get(v.pane.id) === v && v.term.input('\r', true), 200);
+    if (prompt) ask(v, prompt);
   };
   text.onkeydown = (e) => {
     if (e.key === 'Escape') close();
@@ -304,7 +511,6 @@ async function addWorkspace(v) {
   const box = document.getElementById('projects');
   if (box.open) return box.close();
   const folders = await cmux.projects();
-  if (!folders.length && !v) return openWorkspace(await cmux.pickFolder());
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const choice = (label, detail, cwd, when) => {
     const open = async () => {
@@ -323,8 +529,9 @@ async function addWorkspace(v) {
     ...Object.entries({ opened: 'Last opened first', pushed: 'Last pushed to GitHub first', name: 'By name' }).map(([value, textContent]) => el('option', { value, textContent })));
   order.setAttribute('aria-label', order.title);
   order.value = stored('order', 'opened');
-  const search = searchBox(box, 'Search projects');
+  const search = searchBox(box, 'Search projects', (b) => b.firstChild.textContent); // by name, because every folder has the same start
   const other = choice('Other folder', 'Any folder on this computer', cmux.pickFolder);
+  other.dataset.always = true;
   const fill = () => {
     const d = (cwd) => projectDates[cwd] || {};
     const when = (cwd) => {
@@ -343,7 +550,7 @@ async function addWorkspace(v) {
     localStorage.setItem('order', JSON.stringify(order.value));
     fill();
   };
-  box.replaceChildren(search, order);
+  box.replaceChildren(...(v ? [el('p', { textContent: `Move ${who(v)} to another project. It starts there anew.` })] : []), search, order);
   fill();
   if (!box.open) box.showModal();
   // The push dates take a moment for many folders, so the list shows first and is put in order when they arrive.
@@ -396,6 +603,16 @@ async function newProject() {
 }
 
 // Starts a pane's program again, in place. `cont` asks the agent to go on with its conversation.
+// A line under the terminal with a button that starts its program again. What it wrote stays above.
+function ended(v, text) {
+  v.running = false;
+  setStatus(v, { state: null, message: '' });
+  v.body.querySelector('.ended')?.remove();
+  const bar = el('div', { className: 'ended' }, el('span', { textContent: text }), el('button', { textContent: 'Start again', onclick: () => restart(v, !!v.pane.used) }));
+  bar.setAttribute('role', 'status');
+  v.body.append(bar);
+}
+
 function restart(v, cont) {
   const { pane, ws } = v;
   destroyView(v);
@@ -409,8 +626,12 @@ function restart(v, cont) {
 // Moves one terminal to another project folder. Its agent starts fresh there, because a conversation belongs to its folder.
 function moveTerminal(v, folder) {
   const { pane } = v;
-  if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[pane.kind]} is still working. Restart it in ${folderName(folder)}?`)) return;
+  if (isBusy(v)) {
+    if (!confirm(`${who(v)} is ${doing(v)}. Stop it and start it in ${folderName(folder)}?`)) return;
+  }
+  else if (isAgent(v) && pane.used && !confirm(`Move ${who(v)} to ${folderName(folder)}? It starts a new conversation there. "Pick up an earlier session" in ${projectName(v)} brings this one back.`)) return;
   pane.cwd = folder;
+  delete pane.copy;
   delete pane.sessionId;
   delete pane.resume;
   delete pane.used;
@@ -445,7 +666,8 @@ function toggleSidebar() {
 
 function closeWorkspace(ws) {
   const open = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter(Boolean);
-  if (open.some((v) => isAgent(v) && v.state === 'working') && !confirm(`An agent is still working in ${ws.name}. Stop it?`)) return;
+  const busy = open.find(isBusy);
+  if (busy && !confirm(`${who(busy)} is ${doing(busy)} in ${ws.name}. Stop it?`)) return;
   open.forEach(destroyView);
   const i = workspaces.indexOf(ws);
   workspaces.splice(i, 1);
@@ -459,7 +681,7 @@ async function refreshWorkspaces() {
   const [ports] = await Promise.all([
     cmux.ports(list.map((ws) => Lib.leaves(ws.tree).map((p) => p.id))),
     ...list.map(async (ws) => {
-      ws.branch = await cmux.branch(ws.cwd);
+      [ws.branch, ws.copies] = await Promise.all([cmux.branch(ws.cwd), cmux.copies(ws.cwd)]);
       ws.pr = ws.branch ? await cmux.pr(ws.cwd, ws.branch) : null;
     }),
   ]);
@@ -468,13 +690,20 @@ async function refreshWorkspaces() {
 }
 
 // The running terminals of a project, one line each, under its line in the sidebar. A click goes to that terminal.
+// "2 terminals" for the panes of a project that was not on screen since the app started.
+function saved(ws) {
+  const n = Lib.leaves(ws.tree).filter((p) => p.kind !== 'choose' && !views.has(p.id)).length;
+  return n && `${n} terminal${n > 1 ? 's' : ''}`;
+}
+
 function threadList(ws) {
   const running = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter((v) => v?.running);
   return el('ul', { className: 'threads' }, ...(running.length ? running : [null]).map((v) => {
-    if (!v) return el('li', { textContent: 'Nothing is running here.' });
+    if (!v) return el('li', { textContent: saved(ws) ? `${saved(ws)} saved. Open the project to start.` : 'Nothing is running here.' });
     const status = el('span', { className: 'status', textContent: STATES[v.state] || (isAgent(v) ? 'Ready' : '') });
     status.dataset.state = v.state || '';
-    const button = el('button', { title: v.message || '', onclick: () => focusPane(v.pane.id) }, mark(el('b', { textContent: LABELS[v.pane.kind] }), v.pane.kind), status);
+    const button = el('button', { title: v.message || '', onclick: () => focusPane(v.pane.id) }, mark(el('b', { textContent: who(v) + (moved(v) ? ` in ${projectName(v)}` : '') }), v.pane.kind), status);
+    button.dataset.key = `t:${v.pane.id}`;
     if (v.state && v.message) button.append(el('small', { textContent: v.message }));
     return el('li', {}, button);
   }));
@@ -482,9 +711,7 @@ function threadList(ws) {
 
 function renderSidebar() {
   const list = document.getElementById('workspaces');
-  const hadFocus = list.contains(document.activeElement);
-  list.replaceChildren(
-    ...workspaces.map((ws, i) => {
+  refill(list, workspaces.map((ws, i) => {
       const agents = Lib.leaves(ws.tree).map((p) => views.get(p.id)).filter((v) => v?.state);
       const top = ['needs', 'working', 'done'].flatMap((s) => agents.filter((v) => v.state === s))[0];
       const button = el('button', { className: 'ws', title: `${ws.cwd}${i < 9 ? `\nCtrl+${i + 1}` : ''}`, onclick: () => showWorkspace(ws) },
@@ -492,7 +719,7 @@ function renderSidebar() {
       if (ws.branch) button.append(el('span', { className: 'meta', textContent: ws.branch }));
       if (ws.ports?.length) button.append(el('span', { className: 'meta ports', textContent: `Ports ${ws.ports.join(', ')}` }));
       if (top && !ws.unfolded) {
-        const status = el('span', { className: 'status', textContent: `${LABELS[top.pane.kind]}: ${STATES[top.state]}` });
+        const status = el('span', { className: 'status', textContent: `${who(top)}: ${STATES[top.state]}` });
         status.dataset.state = top.state;
         button.append(status);
         if (top.message) button.append(el('span', { className: 'meta', textContent: top.message }));
@@ -502,6 +729,8 @@ function renderSidebar() {
       button.setAttribute('aria-current', ws === active);
       const close = el('button', { className: 'ws-close', textContent: '×', onclick: () => closeWorkspace(ws) });
       close.setAttribute('aria-label', `Close workspace ${ws.name}`);
+      const add = el('button', { className: 'ws-add', title: `Add an agent to ${ws.name}`, onclick: () => addAgent(ws) }, icon('plus'));
+      add.setAttribute('aria-label', add.title);
       const arrow = el('button', { className: 'ws-arrow', title: `${ws.unfolded ? 'Hide' : 'Show'} what is running in ${ws.name}`, onclick: () => {
         ws.unfolded = !ws.unfolded;
         save();
@@ -510,7 +739,7 @@ function renderSidebar() {
       } }, icon('arrow'));
       arrow.setAttribute('aria-label', arrow.title);
       arrow.setAttribute('aria-expanded', !!ws.unfolded);
-      const item = el('li', {}, arrow, button, close);
+      const item = el('li', {}, arrow, button, add, close);
       if (ws.pr) {
         const { number, state, url } = ws.pr;
         item.append(el('a', { className: 'pr', href: url, textContent: `Pull request #${number}, ${state}`, onclick: (e) => {
@@ -519,11 +748,11 @@ function renderSidebar() {
         } }));
       }
       if (ws.unfolded) item.append(threadList(ws));
+      for (const [node, key] of [[button, 'w'], [arrow, 'a'], [add, 'n'], [close, 'x']]) node.dataset.key = `${key}:${ws.cwd}`;
       return item;
-    })
-  );
-  if (hadFocus) list.querySelector('[aria-current="true"]')?.focus();
-  document.getElementById('next-unread').disabled = ![...views.values()].some((v) => v.unread);
+    }));
+  renderCounts();
+  document.getElementById('next-unread').disabled = !waiting().length;
   renderRecent();
   renderTree(); // Every change of a pane's state comes through here, and so does refreshWorkspaces every 15 seconds, which keeps the ages right.
 }
@@ -547,8 +776,11 @@ function renderRecent() {
   };
   document.getElementById('recent-label').textContent = github ? 'Your projects' : 'Recent projects';
   document.getElementById('recent-label').hidden = !folders.length;
-  document.getElementById('recent').replaceChildren(...folders.map((cwd) =>
-    el('li', {}, el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) })))));
+  refill(document.getElementById('recent'), folders.map((cwd) => {
+    const button = el('button', { title: `${cwd}\nOpen this project`, onclick: () => openWorkspace(cwd) }, el('b', { textContent: label(cwd) }), el('small', { textContent: Lib.ago(last(cwd)) }));
+    button.dataset.key = `r:${cwd}`;
+    return el('li', {}, button);
+  }));
 }
 let datesRead = 0;
 async function refreshRecent(folders) {
@@ -579,9 +811,40 @@ const treeOpen = stored('treeOpen', {}); // project or session -> unfolded, wher
 let drawn = ''; // what the tree shows, so a pane's status change does not rebuild the same rows under the mouse
 const unfolded = new Set(); // what unfolded by itself while its agent worked. It stays so, because a row must not fold away under the eye when the agent finishes.
 
+// The agents' records are read from the first time they are needed, so a window that needs none reads none.
+let progressError = '';
+const readProgress = () => (reading ??= cmux.progress().then(showProgress, (err) => {
+  progressError = reason(err);
+  showProgress([]);
+}));
+
 function showProgress(list) {
+  if (progress) {
+    // A session that is written for the first time belongs to the pane where its prompt was sent. The pane goes on with it after a restart.
+    const known = new Set(progress.map((s) => s.id));
+    for (const s of list) {
+      if (s.agent === 'claude' || known.has(s.id)) continue;
+      const panes = [...views.values()].filter(isAgent).map((v) => ({ id: v.pane.id, kind: v.pane.kind, cwd: folderOf(v), started: v.started, sent: v.sent || 0 }));
+      const v = views.get(Lib.newSessionPane(s, panes));
+      if (v) v.pane.sessionId = s.id;
+    }
+    save();
+  }
   progress = list;
   renderTree();
+}
+
+// How many agents work and wait, on the button that shows the tasks.
+function renderCounts() {
+  const button = document.getElementById('tree-button');
+  const count = (state) => [...views.values()].filter((v) => isAgent(v) && v.state === state).length;
+  const parts = [['needs', 'needs you', 'need you'], ['working', 'working', 'working']].map(([state, one, many]) => [state, count(state), count(state) === 1 ? one : many]).filter(([, n]) => n);
+  button.querySelector('.counts').replaceChildren(...parts.map(([state, n]) => {
+    const node = el('span', { className: 'status', textContent: n });
+    node.dataset.state = state;
+    return node;
+  }));
+  button.setAttribute('aria-label', ['Tasks', ...parts.map(([, n, words]) => `${n} ${words}`)].join(', '));
 }
 
 function toggleTree() {
@@ -594,8 +857,7 @@ function toggleTree() {
     if (inside) focusedView()?.term?.focus(); // The keyboard was in the tree, and goes back to the terminal.
     return;
   }
-  // The agents' records are read from the first time the tree is shown, so a window that never shows it reads none.
-  reading ??= cmux.progress().then(showProgress, () => showProgress([]));
+  readProgress();
   renderTree();
 }
 
@@ -611,6 +873,7 @@ function openSession(s) {
     held.focus = pane.id;
     return showWorkspace(held);
   }
+  if ((s.state === 'working' || s.state === 'needs') && !confirm(`${LABELS[s.agent]} is working on this in another window or app. Two agents on one session mix up its record. Open it here too?`)) return;
   let ws = workspaces.find((w) => w.cwd.toLowerCase() === s.cwd.toLowerCase());
   // The project's start screen gives way to the agent. Without one, the agent gets a pane beside the focused one.
   let pane = ws && Lib.leaves(ws.tree).find((p) => p.kind === 'choose');
@@ -618,13 +881,13 @@ function openSession(s) {
     if (views.has(pane.id)) destroyView(views.get(pane.id));
   } else {
     pane = newPane();
-    if (ws) ws.tree = Lib.split(ws.tree, ws.focus, 'row', pane);
+    if (ws) insertPane(ws, pane);
     else {
       touch(s.cwd);
       workspaces.push((ws = { name: folderName(s.cwd), cwd: s.cwd, tree: pane, focus: pane.id, branch: '' }));
     }
   }
-  Object.assign(pane, { kind: s.agent, sessionId: s.id });
+  Object.assign(pane, { kind: s.agent, sessionId: s.id, ...(s.copy && { cwd: s.folder, copy: s.copy }) });
   ws.focus = pane.id;
   showWorkspace(ws);
 }
@@ -637,15 +900,29 @@ function renderTree() {
   const list = document.getElementById('tree-list');
   if (!progress) return list.replaceChildren(el('li', { className: 'none', textContent: 'Reading the sessions of Claude, Codex and Gemini.' }));
   const now = Date.now();
-  const panes = [...views.values()].filter(isAgent).map((v) => ({ id: v.pane.id, kind: v.pane.kind, cwd: v.pane.cwd || v.ws.cwd, sessionId: v.pane.sessionId, started: v.started }));
+  const panes = [...views.values()].filter(isAgent).map((v) => ({ id: v.pane.id, kind: v.pane.kind, cwd: folderOf(v), sessionId: v.pane.sessionId, started: v.started, idle: !v.sent && !v.state }));
   const runs = Lib.sessionPanes(progress, panes);
-  const sessions = progress.map((s) => ({ ...s, pane: runs.get(s), state: Lib.sessionState(s, views.get(runs.get(s))?.state, now), age: Lib.since(s.time, now) }));
-  const projects = Lib.progressTree(sessions, workspaces.map((w) => w.cwd), treeFilter);
+  const sessions = progress.map((s) => {
+    const v = views.get(runs.get(s));
+    const state = Lib.sessionState(s, v?.state, now);
+    // A pane knows when its agent was given the task. For any other session the last line of its record is all there is.
+    const busy = v?.since && state !== 'done' && Lib.lasting(v.since, now);
+    return { ...s, pane: runs.get(s), state, age: busy || Lib.since(s.time, now) };
+  });
+  // An agent whose record is not there yet, or cannot be matched to its pane, still counts as a task.
+  const matched = new Set(runs.values());
+  const alone = [...views.values()].filter((v) => isAgent(v) && v.since && !matched.has(v.pane.id)).map((v) => ({
+    agent: v.pane.kind, id: v.pane.id, pane: v.pane.id, cwd: v.pane.copy ? v.ws.cwd : folderOf(v), copy: v.pane.copy, folder: folderOf(v), title: v.pane.kind === 'claude' ? v.message : '', state: v.state, steps: [], time: now, age: Lib.lasting(v.since, now),
+  }));
+  const all = [...sessions, ...alone];
+  const projects = Lib.progressTree(all, workspaces.map((w) => w.cwd), treeFilter);
   // Two projects with one name also show the folder they are in.
   const names = projects.map((p) => projectDates[p.cwd]?.repo || folderName(p.cwd));
   const labels = names.map((name, i) => (names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} in ${projects[i].cwd.split(/[\\/]/).filter(Boolean).slice(-2)[0]}`));
   // Without the times, which change with every line an agent writes. The rows show ages, and a list made anew under the mouse loses a click.
-  const sig = JSON.stringify([projects, labels, treeFilter, treeOpen], (key, value) => (key === 'time' || key === 'started' ? undefined : value));
+  const copiesOf = (cwd) => workspaces.find((w) => w.cwd.toLowerCase() === cwd.toLowerCase())?.copies;
+  const running = Lib.tasks(all);
+  const sig = JSON.stringify([projects, labels, treeFilter, treeOpen, running, projects.map((p) => copiesOf(p.cwd))], (key, value) => (key === 'time' || key === 'started' ? undefined : value));
   if (sig === drawn) return;
   drawn = sig;
 
@@ -664,9 +941,27 @@ function renderTree() {
     steps.setAttribute('aria-label', `Steps done in ${what}`);
     row.append(el('span', { className: 'count', textContent: `${done} of ${total}` }), steps);
   };
+  const nameOf = (s) => s.title || `${LABELS[s.agent]} session`;
+  // One running task: what it is about, who does it and where, for how long, and how far it is.
+  const taskRow = (s) => {
+    const name = nameOf(s);
+    const status = el('span', { className: 'status', textContent: STATES[s.state] });
+    status.dataset.state = s.state;
+    const project = projectDates[s.cwd]?.repo || folderName(s.cwd);
+    const row = el('button', { className: 'row', title: `${name}\n${s.pane ? 'Go to its terminal' : 'It runs outside this app. Open it here once it has finished'}`, onclick: () => (s.pane ? focusPane(s.pane) : undefined), disabled: !s.pane },
+      mark(el('b', { textContent: name }), s.agent), el('small', { textContent: s.age }),
+      el('small', { className: 'by', textContent: `${views.has(s.pane) ? agentName(views.get(s.pane)) : LABELS[s.agent]} in ${project}${s.copy ? `, ${s.copy}` : ''}` }), status);
+    row.dataset.key = `n:${s.agent}:${s.id}`;
+    const copy = s.copy && Lib.copyOf(copiesOf(s.cwd)?.copies, s.folder);
+    if (s.steps.length) bar(row, s.steps.filter((step) => step.state === 'done').length, s.steps.length, name);
+    else if (copy) row.append(el('small', { className: 'by', textContent: copy.files.length ? filesLeft(copy) : 'No files changed yet' }));
+    const doing = s.steps.find((step) => step.state === 'doing');
+    if (doing) row.append(el('small', { className: 'by', textContent: `Now: ${doing.text}` }));
+    return el('li', {}, row);
+  };
   const sessionRow = (s) => {
     const key = `${s.agent}:${s.id}`;
-    const title = s.title || `${LABELS[s.agent]} session`;
+    const title = nameOf(s);
     const open = s.total > 0 && (treeOpen[key] ?? busy(key, s.state));
     const status = el('span', { className: 'status', textContent: STATES[s.state] || '' });
     status.dataset.state = s.state;
@@ -691,7 +986,8 @@ function renderTree() {
   };
   const rows = projects.map((p, i) => {
     const key = `p:${p.cwd.toLowerCase()}`;
-    const open = treeOpen[key] ?? (busy(key, p.state) || !!treeFilter); // A filter is a search for its sessions, so they show.
+    // A filter is a search for its sessions, so they show. So do the branches of a project that has copies.
+    const open = treeOpen[key] ?? (busy(key, p.state) || !!treeFilter || copiesOf(p.cwd)?.copies.length > 0);
     const dot = el('i', { className: 'dot' });
     dot.dataset.state = p.state;
     const row = el('button', { className: 'row', title: p.cwd, onclick: fold(key, open) }, icon('arrow'), dot, el('b', { textContent: labels[i] }));
@@ -701,14 +997,33 @@ function renderTree() {
     if (p.needs) row.append(el('span', { className: 'needs', textContent: p.needs > 1 ? `${p.needs} need you` : '1 needs you' }));
     if (p.total) bar(row, p.done, p.total, labels[i]);
     const item = el('li', {}, row);
-    if (open) item.append(el('ul', {}, ...(p.sessions.length ? p.sessions.map(sessionRow) : [el('li', { className: 'none', textContent: 'No sessions yet.' })])));
+    if (!open) return item;
+    const branches = Lib.branches(p.sessions, copiesOf(p.cwd)?.copies).filter((b) => !treeFilter || b.sessions.length);
+    const none = () => el('li', { className: 'none', textContent: 'No sessions yet.' });
+    if (!branches.some((b) => b.dir)) {
+      item.append(el('ul', {}, ...(p.sessions.length ? p.sessions.map(sessionRow) : [none()])));
+      return item;
+    }
+    // The project folder's own branch is the trunk, and each copy branches off it.
+    item.append(el('ul', { className: 'branches' }, ...branches.map(({ dir, name, copy, sessions: under }) => {
+      const label = dir ? name : copiesOf(p.cwd)?.branch || 'Project folder';
+      const about = !dir ? 'project folder' : !copy ? 'copy' : copy.files.length ? `${filesLeft(copy)} to add` : 'nothing to add';
+      const ws = copy && workspaces.find((w) => w.copies?.copies.includes(copy));
+      const row = el(ws ? 'button' : 'div', { className: 'row branch', title: ws ? `${dir}\nShow its changes and add them to the project` : dir || p.cwd }, icon('branch'), el('b', { textContent: label }), el('small', { textContent: about }));
+      if (ws) row.onclick = () => showCopy(ws, dir);
+      row.dataset.key = `b:${dir || p.cwd}`;
+      return el('li', {}, row, el('ul', {}, ...(under.length ? under.map(sessionRow) : [none()])));
+    })));
     return item;
   });
   // The list is made anew, so the scroll position and the keyboard's place are put back.
   const [top, focus] = [list.scrollTop, list.contains(document.activeElement) && document.activeElement.dataset.key];
-  list.replaceChildren(...(rows.length ? rows : [el('li', { className: 'none', textContent: NO_SESSION[treeFilter] })]));
+  list.replaceChildren(...(rows.length ? rows : [el('li', { className: 'none', textContent: progressError ? `The agents' records could not be read. ${progressError}` : NO_SESSION[treeFilter] })]));
   list.scrollTop = top;
-  if (focus) list.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
+  const nowList = document.getElementById('now');
+  const nowFocus = nowList.contains(document.activeElement) && document.activeElement.dataset.key;
+  nowList.replaceChildren(...(running.length ? running.map(taskRow) : [el('li', { className: 'none', textContent: 'No agent is working. Give one a task, and it shows here.' })]));
+  if (focus || nowFocus) tree.querySelector(`[data-key="${CSS.escape(focus || nowFocus)}"]`)?.focus();
 }
 
 // ---- usage of the plans ----
@@ -795,11 +1110,11 @@ function renderFullAccess() {
 
 // ---- layout ----
 
-const CAPTION = 31; // height of a tile's caption with its line, as style.css sets it
+const CAPTION = 49; // height of a tile's caption with its line, as style.css sets it
 const STRIP_TILE = 224; // width of a tile's picture in the strip: the strip's 248 less its line, its padding and the tile's border
 
 function layout() {
-  document.getElementById('new-workspace').textContent = `${active ? active.name : 'Choose a project'} \u25BE`;
+  document.getElementById('new-workspace').replaceChildren(el('span', { textContent: active ? active.name : 'Choose a project' }), ' \u25BE');
   document.getElementById('overview').setAttribute('aria-pressed', overview);
   const strip = document.getElementById('strip');
   const old = [...stage.querySelectorAll('.bar, .empty, .overview')];
@@ -839,7 +1154,7 @@ function layout() {
     const tiles = [
       ...small.map((v) => thumb(v, { w, h })),
       ...idle.map((ws) => {
-        const t = el('button', { className: 'thumb off', onclick: () => showWorkspace(ws) }, el('b', { textContent: ws.name }), 'Nothing is running here yet. Click to open it.');
+        const t = el('button', { className: 'thumb off', onclick: () => showWorkspace(ws) }, el('b', { textContent: ws.name }), saved(ws) ? `${saved(ws)} saved. Click to start.` : 'Nothing is running here yet. Click to open it.');
         Object.assign(t.style, { width: w + 'px', height: h + 'px' });
         return t;
       }),
@@ -876,7 +1191,9 @@ function thumb(v, box) {
       el('div', { className: 'cap' }, el('b', {}), el('span', { className: 'kind' }), el('span', { className: 'status' }), el('span', { className: 'msg' })),
       el('div', { className: 'mini', inert: true }));
     v.thumb.setAttribute('role', 'button');
-    v.thumb.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && zoom(v);
+    v.thumb.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') zoom(v);
+    };
   }
   const mini = v.thumb.lastChild;
   if (v.el.parentNode !== mini) mini.append(v.el);
@@ -891,15 +1208,15 @@ function thumb(v, box) {
 
 function caption(v) {
   const [name, kind, status, message] = v.thumb.firstChild.children;
-  name.textContent = v.ws.name;
-  mark(kind, v.pane.kind).textContent = LABELS[v.pane.kind];
+  name.textContent = projectName(v);
+  mark(kind, v.pane.kind).textContent = who(v);
   status.textContent = STATES[v.state] || '';
   status.dataset.state = v.state || '';
   // The agent's latest message, so the view of all terminals says what each one is doing.
   message.textContent = v.state ? v.message || '' : '';
-  v.thumb.title = [v.ws.name, LABELS[v.pane.kind], status.textContent, message.textContent].filter(Boolean).join(', ');
+  v.thumb.title = [projectName(v), who(v), status.textContent, message.textContent].filter(Boolean).join(', ');
   v.thumb.classList.toggle('unread', !!v.unread);
-  v.thumb.setAttribute('aria-label', `Zoom in on ${LABELS[v.pane.kind]} in ${v.ws.name}`);
+  v.thumb.setAttribute('aria-label', `Zoom in on ${who(v)} in ${projectName(v)}`);
 }
 
 function zoom(v) {
@@ -910,6 +1227,7 @@ function zoom(v) {
 function toggleOverview() {
   if (overview) return showWorkspace(active);
   overview = true;
+  views.forEach((v) => v.stopListening?.());
   layout();
   stage.querySelector('.thumb')?.focus();
 }
@@ -949,11 +1267,21 @@ function splitPane(id, dir) {
 
 function closePane(id) {
   const v = views.get(id);
-  if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[v.pane.kind]} is still working. Stop it?`)) return;
-  destroyView(v);
-  v.ws.tree = Lib.remove(v.ws.tree, id) || newPane();
-  v.ws.focus = Lib.leaves(v.ws.tree)[0].id;
+  if (isBusy(v) && !confirm(`${who(v)} is ${doing(v)}. Stop it?`)) return;
+  if (v.pane.kind === 'choose' && Lib.leaves(v.ws.tree).length === 1) return closeWorkspace(v.ws); // nothing is left in the project
+  const copy = Lib.copyOf(v.ws.copies?.copies, folderOf(v));
+  const empty = copy && !v.pane.used && !v.pane.sessionId && ![...views.values()].some((o) => o !== v && inCopy(o, copy));
+  dropPane(v);
   showWorkspace(v.ws);
+  // A copy whose agent was never asked anything goes with its pane. Any other stays in the list of tasks, with its work.
+  if (empty) cmux.removeCopy(v.ws.cwd, copy.dir, false).then(() => readCopies(v.ws), () => {});
+}
+// Takes a pane out of its project. A project without panes gets a start screen.
+function dropPane(v) {
+  const at = Lib.leaves(v.ws.tree).findIndex((p) => p.id === v.pane.id);
+  destroyView(v);
+  v.ws.tree = Lib.remove(v.ws.tree, v.pane.id) || newPane();
+  v.ws.focus = Lib.leaves(v.ws.tree)[Math.max(0, at - 1)].id; // the pane before it, which is mostly the one it was split from
 }
 
 function focusPane(id) {
@@ -966,7 +1294,10 @@ function focusPane(id) {
     layout();
     renderSidebar();
   }
-  for (const other of views.values()) other.el.classList.toggle('focused', other === v);
+  for (const other of views.values()) {
+    other.el.classList.toggle('focused', other === v);
+    if (other !== v) other.stopListening?.(); // What is said now is not meant for it.
+  }
   // A control of this pane that was just clicked, such as its model list, keeps the focus.
   if (!v.el.contains(document.activeElement)) (v.term || v.el.querySelector('.chooser button, .browser input'))?.focus();
   markRead(v);
@@ -978,10 +1309,12 @@ function focusPane(id) {
 function setStatus(v, { state, message, alert }) {
   v.state = state;
   if (message !== undefined) v.message = message.split('\n')[0].slice(0, 200);
+  if (state === 'working' || state === 'needs') v.since ??= Date.now(); // an answer to a question goes on with the same task
+  else delete v.since;
   const seen = document.hasFocus() && v === focusedView();
   if (alert && !seen) {
     v.unread = true;
-    cmux.notify(v.pane.id, `${LABELS[v.pane.kind]} in ${v.ws.name}`, v.message || STATES[state]);
+    cmux.notify(v.pane.id, `${who(v)} in ${projectName(v)}`, v.message || STATES[state]);
   }
   if (state === 'working') v.unread = false;
   renderStatus(v);
@@ -1003,9 +1336,12 @@ function markRead(v) {
   renderStatus(v);
 }
 
+// Every agent that asks something, and those with news that was not looked at. The pane the user is in needs no jump.
+const waiting = () => [...views.values()].filter((v) => (v.unread || (isAgent(v) && v.state === 'needs')) && (overview || v !== focusedView() || v.unread));
+
 function nextUnread() {
   const order = ['needs', 'done'];
-  const v = [...views.values()].filter((x) => x.unread).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))[0];
+  const v = waiting().sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))[0];
   if (v) focusPane(v.pane.id);
 }
 
@@ -1018,7 +1354,10 @@ function createView(ws, pane) {
     return b;
   };
   const body = el('div', { className: 'body' });
-  const fillButton = button('fill', '', () => toggleSolo(ws)); // layout() names it
+  const fillButton = button('fill', '', () => {
+    toggleSolo(ws); // layout() names it
+    views.get(pane.id)?.term?.focus();
+  });
   fillButton.className = 'fill';
   const root = el('section', { className: 'pane' },
     el('header', { ondblclick: (e) => e.target.closest('button, select') || toggleSolo(ws) },
@@ -1073,9 +1412,26 @@ function chooser(v) {
   // The number keys, in this order. An "earlier session" choice starts the agent on its own list of past sessions.
   const kinds = [...AGENTS, 'shell', 'browser', ...AGENTS.map((a) => `${a}:resume`), 'model'];
   const makers = { claude: 'Claude Code, by Anthropic', codex: 'Codex, by OpenAI', gemini: 'Antigravity, by Google' };
+  const where = whereToWork(v);
+  const problem = el('p', {});
+  problem.setAttribute('role', 'alert');
+  let starting = false;
   const start = async (choice) => {
-    if (v.pane.kind !== 'choose') return; // A second key press while the first choice is starting.
+    if (starting || v.pane.kind !== 'choose') return; // A second key press while the first choice is starting.
     const [kind, resume] = choice.split(':');
+    // A new copy has no earlier sessions, and a web page or a 3D model needs none.
+    if (where && [...AGENTS, 'shell'].includes(kind) && !(resume && where.fresh?.())) {
+      starting = true;
+      problem.textContent = where.fresh?.() ? 'Making the copy' : '';
+      try {
+        await where.settle(kind);
+      } catch (err) {
+        problem.textContent = `No copy was made. ${reason(err)}`;
+        starting = false;
+        return;
+      }
+      if (views.get(v.pane.id) !== v) return; // closed meanwhile
+    }
     if (resume) v.pane.resume = true;
     v.pane.kind = kind;
     v.ws.focus = v.pane.id;
@@ -1087,12 +1443,18 @@ function chooser(v) {
   const box = el('div', { className: 'chooser' },
     el('h2', { textContent: 'What should run in this pane?' }),
     el('p', { textContent: `It starts in the ${v.ws.name} project.` }),
+    ...(where ? [where.node] : []),
+    problem,
     el('div', { className: 'agents' }, ...AGENTS.map((a) => el('div', { className: 'agent' },
       choice(a, 'start', mark(el('b', { textContent: LABELS[a] }), a), el('small', { textContent: makers[a] })),
       choice(`${a}:resume`, 'again', 'Pick up an earlier session')))),
     el('div', { className: 'others' }, ...['shell', 'browser', 'model'].map((kind) => choice(kind, '', LABELS[kind]))));
   box.onkeydown = (e) => {
-    if (!e.ctrlKey && !e.altKey && kinds[e.key - 1]) start(kinds[e.key - 1]);
+    if (e.target.type === 'text') return; // a digit in the name of a copy
+    const kind = !e.ctrlKey && !e.altKey && kinds[Lib.key(e) - 1];
+    if (!kind) return;
+    e.preventDefault(); // The digit would be typed into the pane that opens.
+    start(kind);
   };
   v.body.append(box);
 }
@@ -1123,7 +1485,7 @@ function browser(v) {
   web.addEventListener('did-navigate', moved);
   web.addEventListener('did-navigate-in-page', moved);
   web.addEventListener('did-fail-load', (e) => {
-    if (e.isMainFrame && e.errorCode !== -3) v.el.querySelector('.status').textContent = `${e.errorDescription} ${e.validatedURL}`;
+    if (e.isMainFrame && e.errorCode !== -3) v.el.querySelector('.status').textContent = Lib.pageError(e.errorDescription, e.validatedURL);
   });
   web.addEventListener('did-start-loading', () => (v.el.querySelector('.status').textContent = ''));
   if (v.pane.url) web.src = v.pane.url;
@@ -1132,7 +1494,8 @@ function browser(v) {
 
 // Shows a 3D model of the project. With no file picked it follows the newest one, so it shows what an agent just made.
 function model(v) {
-  const { pane, ws } = v;
+  const { pane } = v;
+  const folder = folderOf(v); // the copy that the agent beside it works in, if it has one
   const status = v.el.querySelector('.status');
   const select = el('select', {});
   select.setAttribute('aria-label', '3D model file');
@@ -1140,7 +1503,7 @@ function model(v) {
   let ready = false;
   let shown = { file: '', changed: 0 }; // what the viewer was last given
   const refresh = async () => {
-    const files = await cmux.models(ws.cwd);
+    const files = await cmux.models(folder);
     if (document.activeElement !== select) {
       const pinned = pane.file && !files.some((f) => f.file === pane.file) ? [{ file: pane.file, name: pane.file }] : [];
       select.replaceChildren(
@@ -1191,12 +1554,12 @@ const modelSide = (v) => (v.el.clientWidth > v.el.clientHeight * 1.3 ? 'row' : '
 function toggleModel(v) {
   const open = Lib.leaves(v.ws.tree).find((p) => p.kind === 'model');
   if (open) closePane(open.id);
-  else v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), { ...newPane(), kind: 'model' });
+  else v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), { ...newPane(), kind: 'model', cwd: v.pane.cwd });
   v.ws.focus = v.pane.id;
   showWorkspace(v.ws);
 }
 function openModel(v, text) {
-  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${v.pane.cwd || v.ws.cwd}\\${text}`;
+  const file = /^([a-z]:|[\\/])/i.test(text) ? text : `${folderOf(v)}\\${text}`;
   const pane = { ...newPane(), kind: 'model', file };
   v.ws.tree = Lib.split(v.ws.tree, v.pane.id, modelSide(v), pane);
   v.ws.focus = pane.id;
@@ -1215,7 +1578,8 @@ function terminal(v) {
     scrollback: 5000,
     windowsPty: { backend: 'conpty', buildNumber: env.build },
     linkHandler: { activate: openLink },
-    theme: { background: css('--pane'), foreground: css('--text'), selectionBackground: '#34507a' },
+    screenReaderMode: env.screenReader,
+    theme: { background: css('--pane'), foreground: css('--text'), selectionBackground: '#34507a', red: '#ff7b72', blue: '#62a0ff', magenta: '#c99bff', brightBlack: '#8b97a8' },
   }));
   v.fit = new FitAddon.FitAddon();
   term.loadAddon(v.fit);
@@ -1241,10 +1605,13 @@ function terminal(v) {
   term.onData((data) => {
     cmux.write(pane.id, data);
     if (!isAgent(v)) return;
-    if (data === '\r' && !pane.used) pane.used = true; // A restart with another model then goes on with this conversation.
+    if (data === '\r') {
+      pane.used = true; // A restart with another model then goes on with this conversation.
+      v.sent = Date.now();
+    }
     if (agent === 'claude') {
       // Claude sends no event when a turn is interrupted.
-      if (data === '\x1b' && v.state === 'working') setStatus(v, { state: null });
+      if (data === '\x1b' && isBusy(v)) setStatus(v, { state: null });
     } else if (data === '\r') setStatus(v, { state: 'working' });
   });
   term.buffer.onBufferChange((buffer) => buffer.type === 'alternate' && repairBlankStart(v));
@@ -1264,8 +1631,7 @@ function terminal(v) {
   }
   term.onBell(() => v.state === 'working' && alert('Waiting for you'));
   term.parser.registerOscHandler(7770, () => {
-    v.running = false;
-    setStatus(v, { state: null, message: '' });
+    ended(v, `${agentName(v)} has ended. This is a plain terminal now.`);
     return true;
   });
 
@@ -1275,22 +1641,44 @@ function terminal(v) {
   });
   v.observer.observe(box);
 
+  // A new conversation, so a restart of this pane must not go on with an older one.
+  if (!v.cont && !pane.sessionId) delete pane.used;
   v.running = true;
   v.started = Date.now(); // A Codex or Antigravity session written to from now on is this pane's.
   renderSidebar(); // It is one more line under its project.
+  if (agent && agent !== 'claude') readProgress(); // which session is this pane's shows only in the agent's records
   const speak = el('button', { title: 'Say or type a prompt in a box (Ctrl+Shift+M)', onclick: () => compose(v) }, icon('mic'), 'Speak');
   speak.setAttribute('aria-label', speak.title);
   v.el.querySelector('.status').after(speak);
-  speak.after(el('button', { className: 'cad', textContent: '3D', onclick: () => toggleModel(v) })); // layout() names it
-  if (agent && fullAccess) v.el.querySelector('.title').append(' (full access)');
+  speak.after(el('button', { className: 'cad', textContent: '3D', onclick: () => {
+    toggleModel(v); // layout() names it
+    term.focus();
+  } }));
+  if (agent) {
+    if (!pane.number) {
+      const taken = Lib.leaves(ws.tree).filter((p) => p.kind === agent).map((p) => p.number);
+      for (pane.number = 1; taken.includes(pane.number); ) pane.number++;
+    }
+    const title = v.el.querySelector('.title');
+    title.textContent = agentName(v) + (fullAccess ? ' (full access)' : '');
+    title.title = fullAccess ? 'Full access: it changes files and runs commands without asking' : '';
+    title.classList.toggle('full', fullAccess);
+  }
   if (agent) modelPicker(v);
-  const folder = pane.cwd || ws.cwd;
-  const where = el('button', { className: 'where', title: `${folder}\nChoose another project for this terminal`, onclick: () => addWorkspace(v) }, icon('folder'), el('span', { textContent: folderName(folder) }));
-  where.setAttribute('aria-label', `Project of this terminal: ${folderName(folder)}. Choose another`);
+  const folder = folderOf(v);
+  const where = pane.copy
+    ? el('button', { className: 'where', title: `${folder}\nIts own copy of ${ws.name}. Click to see its changes and add them to the project`, onclick: () => showCopy(ws, folder) }, icon('branch'), el('span', { textContent: pane.copy }))
+    : el('button', { className: 'where', title: `${folder}\nChoose another project for this terminal`, onclick: () => addWorkspace(v) }, icon('folder'), el('span', { textContent: folderName(folder) }));
+  where.setAttribute('aria-label', pane.copy ? `Works in the copy ${pane.copy}. Show its changes` : `Project of this terminal: ${folderName(folder)}. Choose another`);
   v.el.querySelector('.title').after(where);
+  // "Go on with the newest conversation in this folder" can mean another pane's. Then the agent shows its list, and the user picks.
+  const twin = [...views.values()].some((o) => o !== v && o.pane.kind === agent && folderOf(o).toLowerCase() === folder.toLowerCase());
   cmux
-    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume, cont: v.cont, model: pane.model, fullAccess, cwd: pane.cwd || ws.cwd, cols: term.cols, rows: term.rows })
-    .catch((err) => term.write(`Could not start: ${err.message}\r\n`));
+    .spawn({ id: pane.id, agent, sessionId: pane.sessionId, resume: pane.resume || (v.cont && twin), cont: v.cont && !twin, model: pane.model, fullAccess, cwd: folder, cols: term.cols, rows: term.rows })
+    .catch((err) => {
+      term.write(`${reason(err)}\r\n${pane.copy ? 'Click the name of the copy' : 'Click the folder'} in the title bar to go on somewhere else.\r\n`);
+      ended(v, `${agentName(v)} did not start.`);
+    });
 }
 
 // The agent's own model list, in the pane's title bar. Picking one restarts the agent with it.
@@ -1302,20 +1690,20 @@ function modelPicker(v) {
     const known = !pane.model || models.some((m) => m.id === pane.model) ? models : [{ id: pane.model, name: pane.model }, ...models];
     const usual = models.find((m) => m.preferred);
     pick.replaceChildren(
-      el('option', { value: '', textContent: usual ? `Default: ${usual.name}` : 'Default model' }),
+      el('option', { value: '', textContent: usual ? `${usual.name} (default)` : 'Default model' }),
       // Each agent lists its newest model first, so that one is marked.
       ...known.map((m) => el('option', { value: m.id, textContent: m === models[0] ? `${m.name} (newest)` : m.name, selected: m.id === pane.model })));
   };
   options([]);
   cmux.agentModels(pane.kind).then(options, () => {});
   pick.onchange = () => {
-    if (isAgent(v) && v.state === 'working' && !confirm(`${LABELS[pane.kind]} is still working. Restart it with the other model?`)) {
+    if (isBusy(v) && !confirm(`${LABELS[pane.kind]} is ${doing(v)}. Restart it with the other model?`)) {
       pick.value = pane.model || '';
       return;
     }
     if (pick.value) pane.model = pick.value;
     else delete pane.model;
-    restart(v, !!pane.used); // shortcut: Codex and Antigravity go on with the folder's newest conversation, which is another pane's if two share a folder.
+    restart(v, !!pane.used);
   };
   v.el.querySelector('.title').after(pick);
 }
@@ -1335,9 +1723,19 @@ function repairBlankStart(v) {
 
 // ---- keyboard ----
 
+// F6 goes from the sidebar to the tasks, to the terminal and back. Tab stays in a terminal, because its program uses it.
+function nextRegion() {
+  const regions = [document.getElementById('sidebar'), document.getElementById('tree'), stage].filter((r) => !r.hidden);
+  const next = regions[(regions.findIndex((r) => r.contains(document.activeElement)) + 1) % regions.length];
+  if (next === stage && !overview && active) return focusPane(active.focus);
+  [...next.querySelectorAll('[aria-current="true"], button, .thumb')].find((b) => !b.disabled && b.offsetWidth)?.focus();
+}
+
 function appShortcut(e) {
-  // e.key follows the keyboard layout, and lower case makes Caps Lock irrelevant.
-  const key = e.key.toLowerCase();
+  // Lib.key follows the keyboard layout, and lower case makes Caps Lock irrelevant.
+  const key = Lib.key(e);
+  if (key === 'escape' && overview && !document.querySelector('dialog[open]')) return toggleOverview;
+  if (key === 'f6' && !e.ctrlKey && !e.altKey) return nextRegion;
   if (e.ctrlKey && e.shiftKey && !e.altKey) {
     if (key === 'n') return () => addWorkspace();
     if (key === 'u') return nextUnread;
@@ -1346,6 +1744,8 @@ function appShortcut(e) {
     if (key === 'p') return toggleTree;
     if (key === 'f') return () => toggleSolo();
     if (!active) return;
+    // A held key would close or split one pane after the other. Behind a panel, or in the view of all terminals, it is not clear which pane is meant.
+    if ('dewm'.includes(key) && (e.repeat || overview || document.querySelector('dialog[open]'))) return () => {};
     if (key === 'd') return () => splitPane(active.focus, 'row');
     if (key === 'e') return () => splitPane(active.focus, 'col');
     if (key === 'w') return () => closePane(active.focus);
@@ -1368,7 +1768,7 @@ document.addEventListener('keydown', (e) => {
 
 // Returning false keeps the key from xterm. preventDefault also stops the browser's own paste event.
 function terminalKey(v, e) {
-  const key = e.key.toLowerCase();
+  const key = Lib.key(e);
   const take = (fn) => {
     e.preventDefault();
     if (e.type === 'keydown') fn();
@@ -1407,9 +1807,7 @@ cmux.onData((id, data) => {
 cmux.onExit((id) => {
   const v = views.get(id);
   if (!v?.term) return;
-  v.running = false;
-  setStatus(v, { state: null, message: '' });
-  v.term.write('\r\n[Process ended. Close this pane or split a new one.]\r\n');
+  ended(v, `${agentName(v)} has ended.`);
 });
 cmux.onHook((id, ev) => {
   const v = views.get(id);
@@ -1458,6 +1856,7 @@ setInterval(syncProjects, 60000); // Seldom, because reading the records holds u
 
 (async () => {
   env = await cmux.init();
+  if (env.lost) alert(`The list of open projects could not be read, so cmux starts without them. The old file is kept as ${env.lost}`);
   fullAccess = env.state?.fullAccess === true;
   solo = env.state?.solo === true;
   renderFullAccess();

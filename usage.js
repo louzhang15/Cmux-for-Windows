@@ -1,6 +1,6 @@
 // How much of each agent's plan is used up. Each agent's own program is asked, so no sign-in is read here and no prompt is sent.
-const { exec } = require('child_process');
 const os = require('os');
+const { ask } = require('./ask');
 
 // A limit is {name, used, resets, only}: percent used, when it starts again in ms, and the model it is for when it is not for all of them.
 const rows = (out) => out.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
@@ -46,7 +46,7 @@ const limits = ({ command, input, parse }) =>
   new Promise((resolve) => {
     // The shell lets Windows find an .exe and also a .cmd. The command lines are fixed text.
     // The temporary folder is never listed as a project, so the question leaves no trace in the project list.
-    const p = exec(command, { cwd: os.tmpdir(), windowsHide: true, timeout: 25000 }, (_err, out) => {
+    const p = ask(command, 25000, { cwd: os.tmpdir() }, (_err, out) => {
       p.stdin.destroy();
       try {
         resolve(parse(out));

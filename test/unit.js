@@ -187,3 +187,38 @@ test('the progress tree groups sessions by project, sums their steps and filters
 test('a narrow terminal gets smaller letters', () => {
   assert.deepEqual([300, 480, 530, 580, 624, 1400].map(Lib.fontSize), [10, 10, 11, 12, 13, 13]);
 });
+
+test('a new agent goes to the largest pane, halved along its longer side', () => {
+  const tree = { dir: 'row', ratio: 0.3, a: { id: 'a', kind: 'claude' }, b: { id: 'b', kind: 'codex' } };
+  assert.deepEqual(Lib.roomiest(tree, 1000, 1000), { id: 'b', dir: 'col' });
+  assert.deepEqual(Lib.roomiest(tree, 2400, 800), { id: 'b', dir: 'row' });
+});
+
+test('tasks come waiting first, and sessions go under the copy they ran in', () => {
+  const at = 'C:\\w\\front';
+  const sessions = [
+    { id: 'old', state: 'working', started: 1 },
+    { id: 'new', state: 'working', started: 5, copy: 'front', folder: 'c:\\w\\FRONT\\app' },
+    { id: 'asks', state: 'needs', started: 2 },
+    { id: 'over', state: 'done', copy: 'gone', folder: 'C:\\w\\gone' },
+  ];
+  assert.deepEqual(Lib.tasks(sessions).map((s) => s.id), ['asks', 'new', 'old']);
+  const copies = [{ dir: at, name: 'front' }, { dir: 'C:\\w\\back', name: 'back' }];
+  assert.deepEqual(Lib.branches(sessions, copies).map((b) => `${b.name}: ${b.sessions.map((s) => s.id)}`), [': old,asks', 'front: new', 'back: ', 'gone: over']);
+  assert.equal(Lib.copyOf(copies, 'C:\\w\\front-2'), undefined, 'a longer name is another folder');
+});
+
+test('a new session belongs to the pane that Enter was pressed in, or to none when two fit', () => {
+  const pane = (id, sent) => ({ id, kind: 'codex', cwd: 'C:\\w', started: 1000, sent });
+  const session = { agent: 'codex', cwd: 'c:\\W', started: 60000 };
+  assert.equal(Lib.newSessionPane(session, [pane('a', 20000), pane('b', 59000)], 61000), 'b');
+  assert.equal(Lib.newSessionPane(session, [pane('a', 58000), pane('b', 59000)], 61000), undefined);
+});
+
+test('times, shortcuts and page errors in words', () => {
+  assert.deepEqual([30, 240, 7300].map((s) => Lib.lasting(0, s * 1000)), ['now', 'for 4 min', 'for 2 h']);
+  // A Russian keyboard writes another letter on the W key, and a French one another sign on the 1 key.
+  assert.deepEqual([{ key: 'Ц', code: 'KeyW' }, { key: '&', code: 'Digit1' }, { key: 'Q', code: 'KeyA' }].map(Lib.key), ['w', '1', 'q']);
+  assert.match(Lib.pageError('ERR_CONNECTION_REFUSED', 'http://localhost:5173/'), /^Nothing answers at http:\/\/localhost:5173\/\. Check/);
+  assert.match(Lib.pageError('ERR_ABORTED', 'http://x/'), /did not open: ERR_ABORTED$/);
+});

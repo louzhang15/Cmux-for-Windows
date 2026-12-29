@@ -31,9 +31,11 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
 ::-webkit-scrollbar-thumb:hover { background-color: #45536a; }
 
 /* ---- sidebar ---- */
-#sidebar { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--plate); border-right: 1px solid var(--rule); }
+#sidebar { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; overflow: hidden auto; background: var(--plate); border-right: 1px solid var(--rule); }
+#sidebar > * { flex-shrink: 0; }
 #sidebar > button, .top button, .pair button { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-color: var(--rule); text-align: left; }
-#new-workspace { flex: 1; min-width: 0; padding: 11px 12px; overflow: hidden; font-size: 16px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; background: var(--raised); }
+#new-workspace { flex: 1; min-width: 0; padding: 11px 12px; overflow: hidden; font-size: 16px; font-weight: 600; white-space: nowrap; background: var(--raised); }
+#new-workspace span { overflow: hidden; text-overflow: ellipsis; }
 #new-workspace:hover:enabled { border-color: var(--blue); }
 .pair, .top { display: flex; gap: 6px; }
 #hide-sidebar, #hide-tree { flex: none; width: 34px; padding: 0; justify-content: center; color: var(--dim); }
@@ -60,12 +62,13 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 #workspaces { flex: 0 1 auto; min-height: 44px; margin: 6px 0 0; padding: 0; list-style: none; overflow-y: auto; }
 #workspaces:empty { min-height: 0; }
 #recent-label { margin: 8px 0 0 12px; color: var(--dim); font-size: 12px; font-weight: 400; }
-#recent { flex: 1 1 0; min-height: 0; margin: 0 0 6px; padding: 0; list-style: none; overflow-y: auto; }
+#recent { flex: 1 1 0; min-height: 70px; margin: 0 0 6px; padding: 0; list-style: none; overflow-y: auto; }
+#recent:empty { min-height: 0; }
 #recent button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 10px 6px 30px; text-align: left; border-radius: 8px; }
 #recent b { flex: 0 1 auto; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 #recent small { flex: 1 0 auto; color: var(--dim); font-size: 11px; text-align: right; white-space: nowrap; }
 #workspaces li { position: relative; margin-bottom: 3px; }
-.ws { position: relative; width: 100%; padding: 8px 30px 8px 40px; text-align: left; border-radius: 9px; }
+.ws { position: relative; width: 100%; padding: 8px 10px 8px 40px; text-align: left; border-radius: 9px; }
 .ws::before { content: ''; position: absolute; left: 24px; top: 15px; width: 8px; height: 8px; border: 1.5px solid #66717f; border-radius: 50%; }
 .ws[data-state="working"]::before, .dot[data-state="working"] { background: var(--green); border-color: var(--green); }
 .ws[data-state="needs"]::before, .dot[data-state="needs"] { background: var(--amber); border-color: var(--amber); }
@@ -73,7 +76,7 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .ws[aria-current="true"] { background: var(--raised); }
 .ws.unread { box-shadow: inset 3px 0 0 var(--blue); }
 .ws span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws .name { font-size: 14px; font-weight: 600; }
+.ws .name { margin-right: 44px; font-size: 14px; font-weight: 600; }
 .ws .meta { color: var(--dim); font-size: 12px; }
 .pr { display: block; padding: 0 10px 6px 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--blue); font-size: 12px; }
 .ws-arrow { position: absolute; z-index: 1; top: 7px; left: 1px; display: grid; place-content: center; width: 21px; height: 24px; padding: 0; color: var(--dim); }
@@ -84,17 +87,32 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .threads b { color: var(--text); font-weight: 400; }
 .threads .status { text-align: right; }
 .threads small { grid-column: 1 / -1; padding-left: 17px; overflow: hidden; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
-.ws-close { position: absolute; top: 7px; right: 5px; width: 22px; height: 22px; padding: 0; color: var(--dim); opacity: 0; }
-#workspaces li:hover .ws-close, .ws-close:focus-visible { opacity: 1; }
+.ws-close, .ws-add { position: absolute; top: 7px; right: 5px; display: grid; place-content: center; width: 22px; height: 22px; padding: 0; color: var(--dim); opacity: 0; }
+.ws-add { right: 28px; }
+#workspaces li:hover :is(.ws-close, .ws-add), :is(.ws-close, .ws-add):focus-visible, .ws[aria-current="true"] ~ .ws-add { opacity: 1; }
 
-/* ---- progress of every project ---- */
-#tree { width: clamp(200px, 26vw, 300px); flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--plate); border-right: 1px solid var(--rule); }
+/* ---- tasks of every project ---- */
+#tree { width: clamp(200px, 26vw, 320px); flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--plate); border-right: 1px solid var(--rule); }
 #tree h2 { flex: 1; align-self: center; margin: 0 0 0 4px; font-size: 16px; font-weight: 600; }
 .filters { display: flex; gap: 6px; }
 .filters button { flex: 1; padding: 5px 0; color: var(--dim); font-size: 12px; border-color: var(--rule); }
 .filters button[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
 #tree ul { margin: 0; padding: 0; list-style: none; }
 #tree-list { flex: 1; min-height: 0; overflow-y: auto; }
+#tree h3 { margin: 8px 0 0 4px; color: var(--dim); font-size: 12px; font-weight: 400; }
+.counts { display: flex; gap: 10px; margin-left: auto; }
+.counts .status, #now .status { flex: none; }
+/* A running task: its title and time, who works on it where, then its steps or changed files. */
+#now { flex: 0 1 auto; min-height: 60px; max-height: 45%; overflow-y: auto; }
+#now li + li { margin-top: 4px; }
+#now .row { grid-template-columns: 1fr auto; padding: 7px 9px; background: var(--raised); opacity: 1; }
+#now .row:disabled { color: var(--text); }
+#now .row:enabled:hover { background: #303b49; }
+#now .row b { font-size: 13px; font-weight: 600; }
+#now .row .by { overflow: hidden; text-align: left; text-overflow: ellipsis; }
+#now .row .by:nth-child(n + 5) { grid-column: 1 / -1; }
+#now progress { grid-column: 1; }
+#now .count { grid-column: 2; grid-row: 3; }
 #tree .none { padding: 6px 10px; color: var(--dim); font-size: 12px; }
 #tree .row { display: grid; align-items: center; column-gap: 8px; width: 100%; text-align: left; border-radius: 8px; }
 #tree .row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -111,6 +129,13 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 #tree progress::-webkit-progress-value { background: var(--blue); border-radius: 2px; }
 /* A session: title and age, then state and steps done, then the bar. The arrow at its left unfolds the steps. */
 #tree-list ul { margin: 0 0 6px 10px; padding-left: 4px; border-left: 1px solid var(--rule); }
+/* The branches of a project: the project folder's own is the trunk, and a curve leads from it to each copy. */
+#tree-list .branches { margin-left: 12px; padding-left: 0; }
+.branches > li { position: relative; }
+#tree .branch { grid-template-columns: 13px 1fr auto; padding: 5px 8px 5px 14px; color: var(--text); font-size: 12px; }
+#tree .branch b { font-size: 13px; font-weight: 600; }
+.branches > li + li::before { content: ''; position: absolute; left: -1px; top: 0; width: 12px; height: 14px; border: solid var(--blue); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 9px; }
+.branches > li > ul { margin-left: 20px !important; }
 .session { position: relative; }
 .session > .row { grid-template-columns: 1fr auto; padding: 5px 8px 5px 22px; font-size: 12px; }
 .session > .row b { font-size: 13px; font-weight: 400; }
@@ -145,7 +170,7 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .pane > header button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: var(--dim); font-size: 12px; }
 .pane > header button:hover:enabled { color: var(--text); }
 /* In a narrow pane the title and the model list give way, so every button stays in reach. */
-.title { flex: 0 1 auto; min-width: 58px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.title { flex: 0 0.1 auto; min-width: 76px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .pane > header button { flex: none; }
 .pane > header .where { flex: 0 1 auto; min-width: 30px; max-width: 170px; color: var(--text); border-color: var(--rule); }
 .where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -157,6 +182,8 @@ body.narrow #sidebar button { justify-content: center; gap: 0; padding: 8px 0; f
 .status[data-state="working"] { color: var(--green); }
 .status[data-state="needs"] { color: var(--amber); }
 .status[data-state="done"] { color: var(--blue); }
+.pane > header .status:not(:empty) { flex: 1 0 auto; } /* the last thing to give way */
+.title.full { color: var(--amber); }
 header .status[data-state]:not([data-state=""])::before, .cap .status[data-state]:not([data-state=""])::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; }
 header .status[data-state="working"]::before, .cap .status[data-state="working"]::before { animation: working 1.4s steps(1) infinite; /* Two steps, because a fade draws the window anew for every frame. */ }
 @keyframes working { 50% { opacity: 0.25; } }
@@ -164,6 +191,11 @@ header .status[data-state="working"]::before, .cap .status[data-state="working"]
 .pick { flex: 0 1 160px; min-width: 50px; max-width: 160px; height: 24px; padding: 0 5px; font: inherit; font-size: 12px; color: var(--text); background: var(--pane); border: 1px solid var(--rule); border-radius: 6px; }
 .body { flex: 1; min-height: 0; position: relative; }
 .term { position: absolute; inset: 6px 0 2px 10px; }
+.ended { position: absolute; inset: auto 0 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 44px; padding: 0 8px 0 12px; color: var(--dim); background: var(--plate); border-top: 1px solid var(--rule); }
+.ended span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ended button { flex: none; padding: 5px 12px; color: var(--text); border-color: var(--rule); }
+.body:has(> .ended) .term { bottom: 46px; }
+.body:has(> .ended) .compose { bottom: 54px; }
 .bar { position: absolute; z-index: 5; border-radius: 3px; }
 .bar.row { width: 6px; margin-left: -3px; cursor: col-resize; }
 .bar.col { height: 6px; margin-top: -3px; cursor: row-resize; }
@@ -176,6 +208,18 @@ body.dragging webview { pointer-events: none; }
 .chooser { height: 100%; overflow: auto; display: grid; grid-template-columns: minmax(0, 600px); place-content: safe center; gap: 12px; padding: 20px; }
 .chooser h2 { margin: 0; font-size: 24px; font-weight: 600; line-height: 1.15; }
 .chooser p { margin: -6px 0 6px; color: var(--dim); }
+.chooser p:empty { display: none; }
+.chooser p[role="alert"], .chooser .where-note { margin: 0; color: var(--amber); }
+.where-to { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.where-to legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
+.where-to label { display: grid; grid-template-columns: 16px 1fr; gap: 9px; padding: 7px 10px; border: 1px solid transparent; border-radius: 9px; cursor: pointer; }
+.where-to label:hover { background: var(--plate); }
+.where-to label:has(:checked) { background: var(--plate); border-color: var(--blue); }
+.where-to [type="radio"] { margin: 3px 0 0; accent-color: var(--blue); }
+.where-to b { display: block; font-weight: 600; }
+.where-to small { display: block; color: var(--dim); font-size: 12px; }
+.where-to [type="text"] { width: 100%; margin-top: 6px; padding: 6px 9px; font: inherit; color: inherit; background: var(--pane); border: 1px solid var(--rule); border-radius: 7px; }
+.where-to label:not(:has(:checked)) [type="text"] { display: none; }
 .agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
 .agent { display: grid; grid-template-rows: 1fr auto; gap: 2px; }
 .chooser button { position: relative; text-align: left; }
@@ -183,7 +227,7 @@ body.dragging webview { pointer-events: none; }
 .agent .start:hover:enabled, .others button:hover:enabled { border-color: var(--blue); }
 .agent .start b { font-size: 17px; font-weight: 600; }
 .agent .start small { color: var(--dim); font-size: 12px; }
-.agent .again { padding: 6px 14px; color: var(--dim); font-size: 12px; }
+.agent .again { padding: 6px 36px 6px 14px; color: var(--dim); font-size: 12px; }
 .others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .others button { flex: 1; min-width: 110px; padding: 9px 14px; border-color: var(--rule); border-radius: 9px; }
 .chooser kbd { position: absolute; top: 8px; right: 10px; min-width: 18px; padding: 0 4px; color: var(--dim); font: inherit; font-size: 11px; text-align: center; border: 1px solid var(--rule); border-radius: 4px; }
@@ -203,11 +247,25 @@ dialog::backdrop { background: rgba(8, 10, 13, 0.55); }
 #projects small, #skills small { display: block; overflow: hidden; color: var(--dim); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 #skills small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 #projects .order { width: 100%; margin-bottom: 6px; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--dim); background: var(--pane); border: 1px solid var(--rule); border-radius: 8px; }
+#projects .none, #skills .none { margin: 8px 10px; color: var(--dim); }
 #projects em { display: block; color: var(--dim); font-size: 12px; font-style: normal; font-weight: 400; }
 #new-project small { display: block; margin: 2px 2px 10px; color: var(--dim); overflow-wrap: anywhere; }
 #new-project p { margin: 0 2px 10px; color: var(--amber); }
 #new-project p:empty { display: none; }
 #new-project button { justify-content: center; border-color: var(--rule); }
+#copy { width: 560px; max-height: 80vh; padding: 20px 24px; overflow: auto; }
+#copy:focus { outline: none; }
+#copy h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+#copy p { margin: 0 0 12px; color: var(--dim); }
+#copy p:empty { display: none; }
+#copy p[role="status"] { color: var(--amber); }
+#copy p button { margin-top: 8px; padding: 6px 12px; color: var(--text); border-color: var(--rule); }
+#copy .pair button { justify-content: center; border-color: var(--rule); }
+#copy .create:enabled { font-weight: 600; color: #0e1217; background: var(--blue); }
+#copy .create:hover:enabled { background: #86b6ff; }
+#copy ul { margin: 14px 0 0; padding: 0; list-style: none; }
+#copy li { display: grid; grid-template-columns: 62px 1fr; padding: 3px 0; overflow-wrap: anywhere; border-top: 1px solid var(--rule); }
+#copy li small { color: var(--dim); font-size: 12px; }
 #new-project .create { font-weight: 600; background: var(--raised); }
 #new-project .create:hover:enabled { border-color: var(--blue); }
 #usage { position: fixed; inset: auto auto 10px 256px; width: 380px; margin: 0; padding: 16px 18px; }
@@ -229,6 +287,10 @@ body.narrow #usage { left: 54px; }
 #help h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
 #help ul { margin: 0 0 16px; padding: 0; list-style: none; }
 #help li { margin-bottom: 10px; padding-left: 14px; border-left: 2px solid var(--rule); }
+#help dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 16px; }
+#help dt { color: var(--dim); }
+#help dd { margin: 0; }
+#help h2:focus { outline: none; }
 #help form button { padding: 7px 16px; border-color: var(--rule); }
 
 /* ---- browser, 3D model, Speak box ---- */
@@ -259,35 +321,48 @@ body.narrow #usage { left: 54px; }
 .thumb.unread { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
 .thumb.off { display: grid; place-content: center; gap: 4px; padding: 10px; color: var(--dim); text-align: center; border-style: dashed; }
 .thumb.off b { color: var(--text); font-size: 15px; }
-.cap { display: flex; gap: 10px; height: 30px; align-items: center; padding: 0 10px; overflow: hidden; white-space: nowrap; background: var(--plate); border-bottom: 1px solid var(--rule); font-size: 12px; }
-.cap b { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; }
-.cap .kind { flex: none; color: var(--dim); }
+/* Two lines: the project and the state, then the agent and what it last said. */
+.cap { display: grid; grid-template: 'name name status' 'kind msg msg' / auto 1fr auto; align-content: center; column-gap: 10px; height: 48px; padding: 0 10px; overflow: hidden; white-space: nowrap; background: var(--plate); border-bottom: 1px solid var(--rule); font-size: 12px; }
+.cap b { grid-area: name; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; }
+.cap .kind { grid-area: kind; color: var(--text); }
 .cap .kind::before { margin-right: 6px; }
-.cap .status { flex: none; }
-.cap .msg { flex: 1; min-width: 0; overflow: hidden; color: var(--dim); text-overflow: ellipsis; }
-/* A narrow tile, such as one in the strip, shows the project, the agent's square and the state. */
-@container (max-width: 330px) {
-  .cap .kind { font-size: 0; }
-  .cap .kind:not([data-kind]), .cap .msg { display: none; }
-  .cap .kind::before { margin-right: 0; }
-  .cap .status { margin-left: auto; }
-}
+.cap .status { grid-area: status; }
+.cap .msg { grid-area: msg; min-width: 0; overflow: hidden; color: var(--dim); text-overflow: ellipsis; }
 .mini { position: relative; margin: 0 auto; overflow: hidden; }
 .mini .pane { left: 0; top: 0; transform-origin: 0 0; }
 
 /* A narrow pane keeps room for the agent's state: Speak shows its icon only. */
 .pane { container-type: inline-size; }
-@container (max-width: 520px) {
+@container (max-width: 700px) {
   .pane > header button[title^="Say"] { font-size: 0; gap: 0; }
 }
 /* Narrower still, the split buttons go. Their shortcuts stay. */
 @container (max-width: 480px) {
   .pane > header button[title^="Split"] { display: none; }
 }
+/* With several projects side by side, the project, the state and Close matter most. A wider pane has the rest. */
+@container (max-width: 430px) {
+  .pane > header { gap: 4px; padding: 0 3px 0 8px; }
+  .pane > header .cad { display: none; }
+}
+@container (max-width: 300px) {
+  .pane > header :is(.pick, button[title^="Say"]) { display: none; }
+}
+/* Only the agent's square is left of its name. */
+@container (max-width: 270px) {
+  .title { flex: none; width: 9px; min-width: 0; font-size: 0; }
+  .title::before { margin-right: 0; }
+}
+@container (max-width: 230px) {
+  .pane > header .where { display: none; }
+}
 .pane > header .cad { font-weight: 600; }
 .pane > header :is(.cad, .fill)[aria-pressed="true"] { color: var(--blue); }
 .alone .fill { display: none; }
 
+@media (max-width: 1300px) {
+  #tree:not([hidden]) ~ #strip { display: none; }
+}
 /* A narrow window gives its width to the open project. The other terminals stay one click away in All terminals. */
 @media (max-width: 1000px) {
   #strip { display: none; }

@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { fileURLToPath } = require('url');
 const { inside, isFolder, list } = require('./skills');
-const { claudeFolder, codexState, rows } = require('./projects');
+const { answers, claudeFolder, codexState, projectOf, rows } = require('./projects');
 
 // The first reading of a record takes its last 2 MB, because one record can hold 150 MB. What an agent adds later is read in full.
 // shortcut: a step list written before that last part is missed until the agent writes it again. Read from the start if lists go missing.
@@ -139,7 +139,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 const sessions = new Map(); // "agent id" -> session
 const folders = new Map(); // one of Claude's session folders -> its project folder
-const places = new Map(); // a folder as an agent wrote it -> the folder on disk, or '' for one that is gone or is an agent's own scratch folder
+const places = new Map(); // a folder as an agent wrote it -> {cwd: its project, folder, copy}, or null for one that is gone or is an agent's own scratch folder
 const skipped = new Set(); // "agent id" of the sessions that are left out, so their records are not looked up again each time they are written to
 const asked = new Map(); // "agent id" -> how often, and when last, the agent's list was taken again for that session
 const watchers = [];
@@ -149,6 +149,7 @@ let timer = null;
 let sent = ''; // the list as the window last got it
 
 function place(cwd, { home, localAppData }) {
+  if (!answers(cwd)) return null; // asked again at the next reading
   if (!places.has(cwd)) {
     let real = '';
     try {
@@ -156,7 +157,9 @@ function place(cwd, { home, localAppData }) {
     } catch {
       // A folder that Windows cannot be asked about, such as one on a drive that is not there. Its sessions are left out.
     }
-    places.set(cwd, real && !inside(localAppData, real) && !inside(path.join(home, '.codex'), real) ? real : '');
+    // A session in a copy of a project is listed under the project, with the copy's folder and name.
+    const { cwd: project, copy } = real ? projectOf(real, home) : {};
+    places.set(cwd, real && !inside(localAppData, real) && !inside(path.join(home, '.codex'), real) ? { cwd: project, ...(copy && { copy, folder: real }) } : null);
   }
   return places.get(cwd);
 }
@@ -167,21 +170,32 @@ function relist(agent, where) {
   // A session without a record has its state from the list alone, so what the list said last time counts no longer.
   if (all.length) for (const s of sessions.values()) if (s.agent === agent && s.at === undefined) s.state = '';
   for (const found of all) {
-    const cwd = place(found.cwd, where);
+    const at = place(found.cwd, where);
     const key = `${agent} ${found.id}`;
-    if (!cwd) {
+    if (!at) {
       skipped.add(key);
       continue;
     }
     const s = sessions.get(key) || { steps: [], state: '' };
     const state = s.at === undefined ? found.state || s.state : s.state; // the record itself knows better than the list
-    sessions.set(key, Object.assign(s, found, { cwd, state, title: firstLine(found.title ?? s.title), time: Math.max(found.time || 0, s.time || 0) }));
+    sessions.set(key, Object.assign(s, found, { ...at, state, title: firstLine(found.title ?? s.title), time: Math.max(found.time || 0, s.time || 0) }));
   }
 }
 
 // shortcut: the window gets the whole list each time, which is 15 KB for 50 sessions. Send only the changed sessions if a computer has thousands.
 const view = () =>
-  [...sessions.values()].map(({ agent, id, cwd, title, started = 0, time, state, steps }) => ({ agent, id, cwd, title, started, time, state, steps }));
+  [...sessions.values()].map(({ agent, id, cwd, copy, folder, title, started = 0, time, state, steps }) => ({ agent, id, cwd, ...(copy && { copy, folder }), title, started, time, state, steps }));
+
+// Forgets the sessions of a copy that was deleted, and gives the list without them. Its folder is gone, so they cannot go on.
+function forget(dir) {
+  for (const [cwd, at] of places) if (at?.folder && inside(dir, at.folder)) places.delete(cwd); // a later copy can get the same folder
+  for (const [key, s] of sessions) {
+    if (!s.folder || !inside(dir, s.folder)) continue;
+    sessions.delete(key);
+    skipped.add(key);
+  }
+  return reading && view(); // nothing before the first reading
+}
 
 // Starts reading on the first call and gives every session. `changed` gets the whole list again when an agent has written to a record.
 function watch(where, changed) {
@@ -265,4 +279,4 @@ function stop() {
   sent = '';
 }
 
-module.exports = { watch, stop, LINES };
+module.exports = { watch, stop, forget, LINES };

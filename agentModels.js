@@ -1,7 +1,7 @@
 // The models each agent offers, for the model picker in an agent pane.
-const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { ask } = require('./ask');
 
 // Claude Code's own aliases follow the newest model of their name. Fable is the newest family, so the picker marks it.
 // Opus is named by its version, because that exact model is the one the user starts on.
@@ -42,7 +42,7 @@ let agy; // asked once per run, because it takes a few seconds
 function agyModels() {
   agy ||= new Promise((resolve) => {
     // The shell lets Windows find agy.exe and also an agy.cmd. The command line is fixed text.
-    exec('agy models', { windowsHide: true, timeout: 20000 }, (err, out) => {
+    ask('agy models', 20000, {}, (err, out) => {
       const models = err ? [] : parseAgy(out);
       if (!models.length) agy = null; // Not installed or offline: ask again next time.
       resolve(models);
