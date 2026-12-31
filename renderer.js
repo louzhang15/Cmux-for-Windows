@@ -1328,6 +1328,7 @@ function caption(v) {
   message.textContent = v.state ? v.message || '' : '';
   v.thumb.title = [projectName(v), who(v), status.textContent, message.textContent].filter(Boolean).join(', ');
   v.thumb.classList.toggle('unread', !!v.unread);
+  v.thumb.dataset.state = v.state || '';
   v.thumb.setAttribute('aria-label', `Zoom in on ${who(v)} in ${projectName(v)}`);
 }
 
@@ -1446,6 +1447,7 @@ function renderStatus(v) {
   s.dataset.state = v.state || '';
   s.title = v.message || '';
   v.el.classList.toggle('unread', !!v.unread);
+  v.el.dataset.state = v.state || ''; // draws the ring around an agent that asks something
   if (v.thumb) caption(v);
   renderSidebar();
 }

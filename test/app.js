@@ -219,6 +219,7 @@ const { ANSWERS } = require('./answers');
     if (before.image) console.log('SKIPPED the paste check: the clipboard holds an image');
     else {
       await app.run('cmux.copy("echo pasted-once")');
+      await until(async () => (await app.run('cmux.paste()')).text === 'echo pasted-once', 'the text on the clipboard'); // Windows can take a moment
       await app.key('V', 2, 86); // Ctrl+V with Caps Lock on
       await has('echo pasted-once');
       await sleep(300);
@@ -259,6 +260,12 @@ const { ANSWERS } = require('./answers');
     assert.equal(await app.run('document.querySelector(".ws").classList.contains("unread")'), true);
     await app.key('U', 10, 85);
     assert.equal(await app.run('active.focus + views.get("p1").unread'), 'p1false');
+    // The ring of an agent that asks stays while its pane is looked at, until the question is answered.
+    const ring = () => app.run('getComputedStyle(views.get("p1").el, "::after").animationName');
+    assert.equal(await ring(), 'asking');
+    await app.run('setStatus(views.get("p1"), { state: "working" })');
+    assert.equal(await ring(), 'none');
+    await app.run('setStatus(views.get("p1"), { state: "needs" })');
     await post({ hook_event_name: 'Stop' });
     await until(() => app.run(`views.get('p1').state === 'done'`), 'done');
     // A page that Claude wrote lights up the 3D button of its terminal.
